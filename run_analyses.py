@@ -11,14 +11,16 @@ Usage:
   python run_analyses.py --data data.csv --outdir results/    # custom output
   python run_analyses.py --data data.csv --n-boot 100         # quick test
 
-Analyses:
+Paper analyses (run by default):
   1. twopart       — Two-part mediation: Sleep → Pain → Gait (24 models)
   2. standard      — Standard mediation: Pain → Cognition → Gait (15 models)
   3. serial        — Serial mediation: Sleep → Pain → Cognition → Gait (120 models)
-  4. cogmod_bpath  — Moderated mediation: cognition moderates Pain → Gait (168 models)
-  5. cogmod_apath  — Moderated mediation: cognition moderates Sleep → Pain (120 models)
-  6. sleep_cog_gait — Standard mediation: Sleep → Cognition → Gait (56 models)
-  7. summary_table — Word document summarizing FDR-significant results
+  4. summary_table — Word document summarizing FDR-significant results
+
+Supplementary analyses (require --supplementary flag):
+  5. cogmod_bpath  — Moderated mediation: cognition moderates Pain → Gait (168 models)
+  6. cogmod_apath  — Moderated mediation: cognition moderates Sleep → Pain (120 models)
+  7. sleep_cog_gait — Standard mediation: Sleep → Cognition → Gait (56 models)
 
 Statistical code is kept verbatim from the scripts that produced the paper's
 results. Only hardcoded paths and SLURM patterns have been removed.
@@ -2094,15 +2096,16 @@ def main():
         description='Behavioral mediation analyses for sleep, pain, cognition, and gait.',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
-Analyses:
-  twopart       Two-part mediation: Sleep -> Pain -> Gait (24 models)
-  standard      Standard mediation: Pain -> Cognition -> Gait (15 models)
-  serial        Serial mediation: Sleep -> Pain -> Cognition -> Gait (120 models)
-  cogmod_bpath  Moderated mediation: cognition moderates Pain -> Gait (168 models)
-  cogmod_apath  Moderated mediation: cognition moderates Sleep -> Pain (120 models)
-  sleep_cog_gait  Standard mediation: Sleep -> Cognition -> Gait (56 models)
+Paper analyses (run by default with --analysis all):
+  twopart         Two-part mediation: Sleep -> Pain -> Gait (24 models)
+  standard        Standard mediation: Pain -> Cognition -> Gait (15 models)
+  serial          Serial mediation: Sleep -> Pain -> Cognition -> Gait (120 models)
   summary_table   Word document summarizing FDR-significant results
-  all             Run all analyses (default)
+
+Supplementary analyses (require --supplementary flag):
+  cogmod_bpath    Moderated mediation: cognition moderates Pain -> Gait (168 models)
+  cogmod_apath    Moderated mediation: cognition moderates Sleep -> Pain (120 models)
+  sleep_cog_gait  Standard mediation: Sleep -> Cognition -> Gait (56 models)
 """)
     parser.add_argument('--data', required=True, help='Path to input CSV file')
     parser.add_argument('--analysis', default='all',
@@ -2110,6 +2113,10 @@ Analyses:
                                  'cogmod_bpath', 'cogmod_apath', 'sleep_cog_gait',
                                  'summary_table'],
                         help='Which analysis to run (default: all)')
+    parser.add_argument('--supplementary', action='store_true',
+                        help='Include supplementary analyses (cogmod_bpath, cogmod_apath, '
+                             'sleep_cog_gait). These require PCA and were not reported '
+                             'in the paper.')
     parser.add_argument('--outdir', default='results', help='Output directory (default: results/)')
     parser.add_argument('--n-boot', type=int, default=10000,
                         help='Number of bootstrap resamples (default: 10000)')
@@ -2117,6 +2124,15 @@ Analyses:
                         help='Random seed (default: 42)')
 
     args = parser.parse_args()
+
+    # Supplementary analyses (not reported in the paper — all yielded null results)
+    supplementary_analyses = {'cogmod_bpath', 'cogmod_apath', 'sleep_cog_gait'}
+
+    # If a specific supplementary analysis is requested without the flag, warn and enable
+    if args.analysis in supplementary_analyses and not args.supplementary:
+        print(f"NOTE: '{args.analysis}' is a supplementary analysis (not reported in the paper).")
+        print("      Running it anyway. Use --supplementary with --analysis all to include all.")
+        args.supplementary = True
 
     # Create output directory if it doesn't exist
     os.makedirs(args.outdir, exist_ok=True)
@@ -2132,16 +2148,19 @@ Analyses:
     df = load_and_prepare(args.data)
     print(f"  Loaded {len(df)} rows, {len(df.columns)} columns")
 
-    # PCA composites (cog_pc1, cog_pc2) are only needed for analyses that use
-    # them as moderators (Analysis 4: cogmod_bpath) or mediators (Analysis 6:
-    # sleep_cog_gait). Skip PCA computation for other analyses to save time.
-    needs_pca = args.analysis in ['all', 'cogmod_bpath', 'sleep_cog_gait']
+    # PCA composites (cog_pc1, cog_pc2) are only needed for supplementary
+    # analyses that use them as moderators (cogmod_bpath) or mediators
+    # (sleep_cog_gait). The 3 paper analyses do not use PCA.
+    needs_pca = (args.supplementary and args.analysis in ('all', 'cogmod_bpath', 'sleep_cog_gait'))
+    if args.analysis in ('cogmod_bpath', 'sleep_cog_gait'):
+        needs_pca = True  # always need PCA when specifically requesting these
     if needs_pca:
         df = compute_pca(df)
 
-    # --- Dispatch to the requested analysis (or run all sequentially) ---
+    # --- Dispatch to the requested analysis ---
     analysis = args.analysis
 
+    # Paper analyses (Analyses 1-3): always run with --analysis all
     if analysis in ('all', 'twopart'):
         run_twopart_mediation(df, args.outdir, args.n_boot, args.seed)
 
@@ -2151,17 +2170,19 @@ Analyses:
     if analysis in ('all', 'serial'):
         run_serial_mediation(df, args.outdir, args.n_boot, args.seed)
 
-    if analysis in ('all', 'cogmod_bpath'):
+    # Supplementary analyses (Analyses 4-6): only with --supplementary or when
+    # explicitly requested via --analysis
+    if analysis in ('cogmod_bpath',) or (analysis == 'all' and args.supplementary):
         run_cogmod_bpath(df, args.outdir, args.n_boot, args.seed)
 
-    if analysis in ('all', 'cogmod_apath'):
+    if analysis in ('cogmod_apath',) or (analysis == 'all' and args.supplementary):
         run_cogmod_apath(df, args.outdir, args.n_boot, args.seed)
 
-    if analysis in ('all', 'sleep_cog_gait'):
+    if analysis in ('sleep_cog_gait',) or (analysis == 'all' and args.supplementary):
         run_sleep_cog_gait(df, args.outdir, args.n_boot, args.seed)
 
     # Summary table is last because it reads the CSVs produced by analyses 1-3
-    if analysis == 'all':
+    if analysis in ('all', 'summary_table'):
         run_summary_table(args.outdir)
 
     print("\nDone.")

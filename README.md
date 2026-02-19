@@ -11,28 +11,38 @@ python run_analyses.py --data your_data.csv
 
 ## Analyses
 
-The script runs seven analyses, each producing a CSV of results:
+### Paper analyses (run by default)
 
 | # | Analysis | Command | Models | Output |
 |---|---|---|---|---|
 | 1 | **Two-part mediation**: Sleep → Pain → Gait | `--analysis twopart` | 24 | `twopart_mediation_results.csv` |
 | 2 | **Standard mediation**: Pain → Cognition → Gait | `--analysis standard` | 15 | `standard_mediation_results.csv` |
 | 3 | **Serial mediation**: Sleep → Pain → Cognition → Gait | `--analysis serial` | 120 | `serial_mediation_results.csv` |
-| 4 | **Moderated mediation**: Cognition moderates Pain → Gait | `--analysis cogmod_bpath` | 168 | `cogmod_bpath_results.csv` |
-| 5 | **Moderated mediation**: Cognition moderates Sleep → Pain | `--analysis cogmod_apath` | 120 | `cogmod_apath_results.csv` |
-| 6 | **Standard mediation**: Sleep → Cognition → Gait | `--analysis sleep_cog_gait` | 56 | `sleep_cog_gait_results.csv` |
-| 7 | **Summary table** (Word document) | `--analysis summary_table` | — | `summary_results_table.docx` |
+| 4 | **Summary table** (Word document) | `--analysis summary_table` | — | `summary_results_table.docx` |
 
-Running with `--analysis all` (default) executes all seven in sequence.
+Running with `--analysis all` (default) executes analyses 1–3 and the summary table.
+
+### Supplementary analyses (require `--supplementary`)
+
+These exploratory analyses were not reported in the paper (all yielded null results). They require PCA composites computed from the cognitive tests.
+
+| # | Analysis | Command | Models | Output |
+|---|---|---|---|---|
+| 5 | **Moderated mediation**: Cognition moderates Pain → Gait | `--analysis cogmod_bpath` | 168 | `cogmod_bpath_results.csv` |
+| 6 | **Moderated mediation**: Cognition moderates Sleep → Pain | `--analysis cogmod_apath` | 120 | `cogmod_apath_results.csv` |
+| 7 | **Standard mediation**: Sleep → Cognition → Gait | `--analysis sleep_cog_gait` | 56 | `sleep_cog_gait_results.csv` |
 
 ## Usage
 
 ```bash
-# Run everything (default: 10,000 bootstrap resamples)
+# Run paper analyses (default: 10,000 bootstrap resamples)
 python run_analyses.py --data data.csv
 
 # Run a specific analysis
 python run_analyses.py --data data.csv --analysis twopart
+
+# Run all analyses including supplementary
+python run_analyses.py --data data.csv --supplementary
 
 # Quick smoke test (100 bootstraps)
 python run_analyses.py --data data.csv --n-boot 100
@@ -47,6 +57,7 @@ python run_analyses.py --data data.csv --outdir my_results/ --seed 123
 |---|---|---|
 | `--data` | *(required)* | Path to input CSV |
 | `--analysis` | `all` | Which analysis to run |
+| `--supplementary` | off | Include supplementary analyses (5–7) when using `--analysis all` |
 | `--outdir` | `results/` | Output directory for CSVs and Word doc |
 | `--n-boot` | `10000` | Number of bootstrap resamples |
 | `--seed` | `42` | Random seed for reproducibility |
