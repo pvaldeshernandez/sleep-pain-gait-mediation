@@ -17,11 +17,6 @@ Paper analyses (run by default):
   3. serial        — Serial mediation: Sleep → Pain → Cognition → Gait (120 models)
   4. summary_table — Word document summarizing FDR-significant results
 
-Supplementary analyses (require --supplementary flag):
-  5. cogmod_bpath  — Moderated mediation: cognition moderates Pain → Gait (168 models)
-  6. cogmod_apath  — Moderated mediation: cognition moderates Sleep → Pain (120 models)
-  7. sleep_cog_gait — Standard mediation: Sleep → Cognition → Gait (56 models)
-
 Statistical code is kept verbatim from the scripts that produced the paper's
 results. Only hardcoded paths and SLURM patterns have been removed.
 
@@ -33,12 +28,13 @@ Mediation framework overview:
     Combined marginal effect: dE(M)/dX = g1*E(M|M>0) + P(M>0)*a1
     Indirect effect: dE(M)/dX * b1
   - Serial mediation: X → M1 → M2 → Y (two mediators in sequence)
-  - Moderated mediation: interaction term tests whether the indirect effect
-    varies by levels of a moderator W. Index of moderated mediation (IMM)
-    quantifies the rate of change of the indirect effect per unit W.
 
 All p-values use bias-corrected and accelerated (BCa) bootstrap confidence
 intervals (Efron, 1987). FDR correction uses the Benjamini-Hochberg procedure.
+
+Results are filtered by FDR < 0.05 AND V% >= 10% (percent of total effect
+explained by the indirect path). Effects are also classified against the
+minimal clinically important difference (MCID >= 5 cm/s; Perera et al., 2006).
 """
 
 import argparse
@@ -86,12 +82,64 @@ COLUMN_CONFIG = {
         'Stroop Interference': 'stroop_interference',      # derived: color - colorword
         'Ruff Total Unique': 'ruff_total_unique',          # derived: sum of 5 trials
     },
-    'cog_raw_cols': ['bp_trail_a', 'bp_trail_b',           # raw columns needed to derive composites
-                     'bp_stroop_color_items', 'bp_stroop_colorword_items',
+    'cog_raw_cols': ['bp_stroop_color_items', 'bp_stroop_colorword_items',  # needed to derive Stroop Interference
                      'bp_ruff_unique1', 'bp_ruff_unique2', 'bp_ruff_unique3',
-                     'bp_ruff_unique4', 'bp_ruff_unique5'],
+                     'bp_ruff_unique4', 'bp_ruff_unique5'],               # needed to derive Ruff Total Unique
     'sentinel_values': [-88, -99],           # coded as missing in original REDCap export
 }
+
+# Scale information for computing clinically meaningful effect sizes.
+# For each predictor variable: (max_value, meaningful_step, step_label, direction_word)
+# "meaningful_step" = a practically meaningful increment in the predictor.
+# For 0-21 and 0-100 scales: 10% of range. For 0-3 scales: 1 point (33%).
+# Used to convert raw indirect effects (per 1-unit) into interpretable gait changes.
+SCALE_INFO = {
+    'PSQI Total':              (21,  2.1, '2-pt (10%)',   'worse'),
+    'C1: Sleep Quality':       (3,   1.0, '1-pt (33%)',   'worse'),
+    'C2: Sleep Latency':       (3,   1.0, '1-pt (33%)',   'worse'),
+    'C3: Sleep Duration':      (3,   1.0, '1-pt (33%)',   'worse'),
+    'C4: Sleep Efficiency':    (3,   1.0, '1-pt (33%)',   'worse'),
+    'C5: Sleep Disturbances':  (3,   1.0, '1-pt (33%)',   'worse'),
+    'C6: Sleep Medication':    (3,   1.0, '1-pt (33%)',   'worse'),
+    'C7: Daytime Dysfunction': (3,   1.0, '1-pt (33%)',   'worse'),
+    'WOMAC Pain':              (20,  2.0, '2-pt (10%)',   'more'),
+    'GCPS Intensity':          (100, 10.0, '10-pt (10%)', 'more'),
+    'GCPS Disability':         (100, 10.0, '10-pt (10%)', 'more'),
+}
+
+# MCID = Minimal Clinically Important Difference for gait velocity (cm/s).
+# Perera et al. (2006) established 5 cm/s as a small meaningful change
+# in preferred gait speed in older adults.
+MCID_THRESHOLD = 5.0
+
+
+def compute_vpct(indirect, c_prime):
+    """Compute V% = percent of total effect explained by the indirect path.
+
+    V% = |indirect| / (|indirect| + |c'|) × 100
+    Uses absolute values because indirect and direct can have opposite signs.
+    Returns float (percentage) or NaN if denominator is ~0.
+    """
+    ind = abs(float(indirect))
+    cp = abs(float(c_prime))
+    denom = ind + cp
+    if denom < 1e-10:
+        return np.nan
+    return (ind / denom) * 100
+
+
+def compute_mcid(indirect, x_var):
+    """Classify whether the gait change for a meaningful predictor shift meets MCID.
+
+    Multiplies |indirect| (per 1-unit X) by the meaningful step for that predictor.
+    Returns 'Yes' if the resulting gait change >= 5 cm/s, 'No' otherwise.
+    Returns None if the predictor is not in SCALE_INFO.
+    """
+    if x_var not in SCALE_INFO:
+        return None
+    _, step, _, _ = SCALE_INFO[x_var]
+    eff = abs(float(indirect)) * step
+    return 'Yes' if eff >= MCID_THRESHOLD else 'No'
 
 
 # ============================================================
@@ -139,7 +187,7 @@ def load_and_prepare(data_path):
 
     # --- Clean sentinel values across all analysis columns ---
     # Build the list of every column used in any analysis (outcome, covariates,
-    # predictors, mediators, and raw cognitive columns needed for PCA)
+    # predictors, mediators, and raw cognitive columns needed to derive composites)
     cfg = COLUMN_CONFIG
     all_cols = ([cfg['gait_velocity'], cfg['age'], cfg['sex']] +
                 list(cfg['sleep_vars'].values()) +
@@ -153,110 +201,6 @@ def load_and_prepare(data_path):
             # Replace REDCap sentinel values with NaN so they're excluded from analyses
             df.loc[df[col].isin(cfg['sentinel_values']), col] = np.nan
 
-    return df
-
-
-def compute_pca(df):
-    """Compute cognition PC1 and PC2 from Trail A, Trail B, Stroop CW, Ruff.
-
-    Principal Component Analysis reduces 4 correlated cognitive tests into
-    orthogonal composites. We use PCA on the correlation matrix (equivalent to
-    PCA on z-scored data) so each test contributes equally regardless of its
-    original scale.
-
-    The 4 input tests:
-      - Trail Making A: time in seconds (lower = faster processing speed)
-      - Trail Making B: time in seconds (lower = better executive switching)
-      - Stroop Color-Word: items completed (higher = better inhibitory control)
-      - Ruff Total Unique: designs drawn (higher = better figural fluency)
-
-    Trail A and B are sign-flipped before PCA so ALL tests point in the same
-    direction (higher = better). This ensures PC1 captures general ability.
-
-    Output:
-      PC1 = general cognition (all 4 tests load in the same direction;
-            higher PC1 = better performance on all tests). Explains ~61% variance.
-      PC2 = speed vs fluency contrast (separates Trail A/B from Stroop/Ruff;
-            higher PC2 = relatively better fluency but slower speed). ~18% variance.
-
-    Only subjects with complete data on all 4 tests receive PC scores.
-    Others get NaN (listwise deletion for PCA, pairwise in downstream models).
-    """
-    from sklearn.preprocessing import StandardScaler
-    from numpy.linalg import eigh
-
-    # These are the 4 tests that go into the PCA
-    pca_vars = ['bp_trail_a', 'bp_trail_b', 'bp_stroop_colorword_items', 'ruff_total_unique']
-    if not all(c in df.columns for c in pca_vars):
-        print("  WARNING: PCA variables not found in data, skipping PCA.")
-        return df
-
-    # Extract and clean the 4 PCA input columns
-    pca_raw = df[pca_vars].copy()
-    for col in pca_vars:
-        pca_raw[col] = pd.to_numeric(pca_raw[col], errors='coerce')
-        pca_raw.loc[pca_raw[col].isin(COLUMN_CONFIG['sentinel_values']), col] = np.nan
-
-    # Listwise deletion: keep only rows where ALL 4 tests are non-missing
-    pca_sub = pca_raw.dropna()
-    pca_idx = pca_sub.index  # save the index to map scores back to the full DataFrame
-
-    # --- Sign-flip Trail A and B so higher = better on all tests ---
-    # Originally Trail A/B are "time to complete" (lower = better), while
-    # Stroop and Ruff are "items completed" (higher = better). Negating Trail
-    # times aligns all tests so higher = better cognitive performance.
-    pca_aligned = pca_sub.copy()
-    pca_aligned['bp_trail_a'] = -pca_aligned['bp_trail_a']
-    pca_aligned['bp_trail_b'] = -pca_aligned['bp_trail_b']
-
-    # --- z-score each test (mean=0, sd=1) ---
-    # StandardScaler subtracts the mean and divides by the standard deviation
-    # for each column. After z-scoring, the correlation matrix equals the
-    # covariance matrix of the standardized data.
-    scaler = StandardScaler()
-    Zs = scaler.fit_transform(pca_aligned)
-
-    # --- Eigendecomposition of the 4×4 correlation matrix ---
-    # Each eigenvector defines a principal component (a linear combination of
-    # the 4 z-scored tests). The eigenvalue = variance explained by that PC.
-    # eigh() is for symmetric matrices (correlation matrices are symmetric).
-    corr = np.corrcoef(Zs, rowvar=False)
-    eigenvalues, eigenvectors = eigh(corr)
-
-    # eigh returns eigenvalues in ascending order; we want descending (largest first)
-    idx_sort = np.argsort(eigenvalues)[::-1]
-    eigenvalues = eigenvalues[idx_sort]
-    eigenvectors = eigenvectors[:, idx_sort]
-
-    # --- PC1: general cognition ---
-    # The first eigenvector (column 0) captures the most variance.
-    # We orient it so that Stroop CW (index 2) and Ruff (index 3) load positive,
-    # meaning higher PC1 = better cognition across all tests.
-    # (The sign of eigenvectors is arbitrary; this makes interpretation consistent.)
-    pc1_loadings = eigenvectors[:, 0].copy()
-    if np.mean(pc1_loadings[2:4]) < 0:  # if Stroop/Ruff load negative, flip
-        pc1_loadings = -pc1_loadings
-
-    # Project each subject's z-scored data onto PC1: score = Z @ loadings
-    # This is a weighted sum of the 4 standardized tests
-    pc1_scores = Zs @ pc1_loadings
-    df['cog_pc1'] = np.nan
-    df.loc[pca_idx, 'cog_pc1'] = pc1_scores  # assign only to subjects with complete data
-
-    # --- PC2: speed vs fluency contrast ---
-    # The second eigenvector captures the next most variance, orthogonal to PC1.
-    # Orient so Ruff (index 3) loads positive. In our data this creates a contrast
-    # where high PC2 = better Ruff/Stroop (fluency) but slower Trail A/B (speed).
-    pc2_loadings = eigenvectors[:, 1].copy()
-    if pc2_loadings[3] < 0:  # if Ruff loads negative, flip
-        pc2_loadings = -pc2_loadings
-    pc2_scores = Zs @ pc2_loadings
-    df['cog_pc2'] = np.nan
-    df.loc[pca_idx, 'cog_pc2'] = pc2_scores
-
-    # Report variance explained by each component
-    print(f"  PCA: PC1={eigenvalues[0]/sum(eigenvalues)*100:.1f}%, "
-          f"PC2={eigenvalues[1]/sum(eigenvalues)*100:.1f}%, N={len(pca_idx)}")
     return df
 
 
@@ -716,12 +660,17 @@ def run_twopart_mediation(df, outdir, n_boot, seed):
             ci = bca_ci(boot_ind, indirect, jack_ind)
             p = bca_pvalue(boot_ind, indirect, jack_ind, n_alpha)
 
+            # Compute V% and MCID classification for this model
+            vpct = compute_vpct(indirect, c_prime)
+            mcid = compute_mcid(indirect, x_label)
+
             results.append({
                 'Sleep_X': x_label, 'Pain_M': m_label,
                 'N': n, 'n_pain': int((m > 0).sum()), 'n_zero': int((m == 0).sum()),
                 'g1': g1, 'a1': a1, 'b1': b1, 'c_prime': c_prime,
                 'p_pain': p_pain, 'e_m_pos': e_m_pos, 'dEdX': dEdX,
                 'indirect': indirect, 'ci_lo': ci[0], 'ci_hi': ci[1], 'p': p,
+                'V_pct': vpct, 'MCID': mcid,
                 'n_boot_failed': n_failed,
             })
 
@@ -744,9 +693,13 @@ def run_twopart_mediation(df, outdir, n_boot, seed):
     outpath = os.path.join(outdir, 'twopart_mediation_results.csv')
     rdf.to_csv(outpath, index=False)
 
+    # Report results using paper criteria: FDR < 0.05 AND V% >= 10%
     n_sig = (rdf['p'] < 0.05).sum()
-    n_fdr = (rdf['FDR'] < 0.05).sum()
-    print(f"\n  Indirect: {n_sig}/{len(rdf)} uncorrected, {n_fdr}/{len(rdf)} FDR")
+    sig_mask = (rdf['FDR'] < 0.05) & (rdf['V_pct'] >= 10)
+    n_reported = sig_mask.sum()
+    n_mcid = ((sig_mask) & (rdf['MCID'] == 'Yes')).sum()
+    print(f"\n  Indirect: {n_sig}/{len(rdf)} uncorrected, {n_reported}/{len(rdf)} FDR & V%>=10%")
+    print(f"  Of those, {n_mcid}/{n_reported} exceed MCID (>= 5 cm/s)")
     print(f"  Saved: {outpath}")
 
 
@@ -885,8 +838,12 @@ def run_standard_mediation(df, outdir, n_boot, seed):
             res = _run_standard_mediation_model(
                 x_col_name, m_col_name, y_col, cov_cols, df, n_boot, n_alpha)
             if res:
+                # Compute V% and MCID for this model (X = pain here)
+                vpct = compute_vpct(res['indirect'], res['c_prime'])
+                mcid = compute_mcid(res['indirect'], x_label)
                 results.append({'Pain_X': x_label, 'Cog_M': m_label,
-                                'cog_col': m_col_name, **res})
+                                'cog_col': m_col_name, **res,
+                                'V_pct': vpct, 'MCID': mcid})
 
     rdf = pd.DataFrame(results)
     if len(rdf) == 0:
@@ -899,9 +856,13 @@ def run_standard_mediation(df, outdir, n_boot, seed):
     outpath = os.path.join(outdir, 'standard_mediation_results.csv')
     rdf.to_csv(outpath, index=False)
 
+    # Report results using paper criteria: FDR < 0.05 AND V% >= 10%
     n_sig = (rdf['p'] < 0.05).sum()
-    n_fdr = (rdf['FDR'] < 0.05).sum()
-    print(f"\n  Indirect: {n_sig}/{len(rdf)} uncorrected, {n_fdr}/{len(rdf)} FDR")
+    sig_mask = (rdf['FDR'] < 0.05) & (rdf['V_pct'] >= 10)
+    n_reported = sig_mask.sum()
+    n_mcid = ((sig_mask) & (rdf['MCID'] == 'Yes')).sum()
+    print(f"\n  Indirect: {n_sig}/{len(rdf)} uncorrected, {n_reported}/{len(rdf)} FDR & V%>=10%")
+    print(f"  Of those, {n_mcid}/{n_reported} exceed MCID (>= 5 cm/s)")
     print(f"  Saved: {outpath}")
 
 
@@ -1103,6 +1064,14 @@ def run_serial_mediation(df, outdir, n_boot, seed):
                     ci_results[k] = bca_ci(boot[k], orig_vals[k], jack[k])
                     p_results[k] = bca_pvalue(boot[k], orig_vals[k], jack[k], n_alpha)
 
+                # V% for the serial path (ind2): |ind2| / (|total_indirect| + |c'|)
+                ti = abs(total_ind)
+                cp = abs(c_prime)
+                denom = ti + cp
+                ind2_vpct = (abs(ind2) / denom * 100) if denom > 1e-10 else np.nan
+                # MCID for the serial path
+                ind2_mcid = compute_mcid(ind2, x_label)
+
                 results.append({
                     'Sleep_X': x_label, 'Pain_M1': m1_label, 'Cog_M2': m2_label,
                     'cog_col': m2_col_name,
@@ -1111,6 +1080,7 @@ def run_serial_mediation(df, outdir, n_boot, seed):
                     'p_pain': p_pain, 'e_m1_pos': e_m1_pos, 'dEdX': dEdX,
                     'ind1': ind1, 'ind1_ci_lo': ci_results['ind1'][0], 'ind1_ci_hi': ci_results['ind1'][1], 'ind1_p': p_results['ind1'],
                     'ind2': ind2, 'ind2_ci_lo': ci_results['ind2'][0], 'ind2_ci_hi': ci_results['ind2'][1], 'ind2_p': p_results['ind2'],
+                    'ind2_V_pct': ind2_vpct, 'ind2_MCID': ind2_mcid,
                     'ind3': ind3, 'ind3_ci_lo': ci_results['ind3'][0], 'ind3_ci_hi': ci_results['ind3'][1], 'ind3_p': p_results['ind3'],
                     'total_ind': total_ind, 'total_ci_lo': ci_results['total'][0], 'total_ci_hi': ci_results['total'][1], 'total_p': p_results['total'],
                     'ind4': ind4, 'ind4_ci_lo': ci_results['ind4'][0], 'ind4_ci_hi': ci_results['ind4'][1], 'ind4_p': p_results['ind4'],
@@ -1139,559 +1109,18 @@ def run_serial_mediation(df, outdir, n_boot, seed):
     outpath = os.path.join(outdir, 'serial_mediation_results.csv')
     rdf.to_csv(outpath, index=False)
 
-    # Report ind2 (serial) as the primary result of interest
+    # Report ind2 (serial) using paper criteria: FDR < 0.05 AND V% >= 10%
     n_sig_ind2 = (rdf['ind2_p'] < 0.05).sum()
-    n_fdr_ind2 = (rdf['ind2_FDR'] < 0.05).sum()
-    print(f"\n  Serial indirect (ind2): {n_sig_ind2}/{len(rdf)} uncorrected, {n_fdr_ind2}/{len(rdf)} FDR")
+    sig_mask = (rdf['ind2_FDR'] < 0.05) & (rdf['ind2_V_pct'] >= 10)
+    n_reported = sig_mask.sum()
+    n_mcid = ((sig_mask) & (rdf['ind2_MCID'] == 'Yes')).sum()
+    print(f"\n  Serial indirect (ind2): {n_sig_ind2}/{len(rdf)} uncorrected, {n_reported}/{len(rdf)} FDR & V%>=10%")
+    print(f"  Of those, {n_mcid}/{n_reported} exceed MCID (>= 5 cm/s)")
     print(f"  Saved: {outpath}")
 
 
 # ============================================================
-# ANALYSIS 4: Moderated Mediation — Cognition moderates path b
-# ============================================================
-#
-# Tests whether the indirect effect Sleep → Pain → Gait varies by cognition level.
-# Cognition (W) moderates the b-path (Pain → Gait), not the a-path.
-#
-# Model:
-#   Two-part a-path (same as Analysis 1 — no moderation here):
-#     Part 1: P(M>0) ~ X + cov         → g1
-#     Part 2: M|M>0 ~ X + cov          → a1
-#     dEdX = g1*E(M|M>0) + P(M>0)*a1
-#   b-path (moderated): Y ~ X + M + W + M*W + cov
-#     b1 = M main effect, b3 = M*W interaction
-#
-# Conditional indirect at W = w:
-#   indirect(w) = dEdX * (b1 + b3*w)
-#
-# Index of Moderated Mediation (IMM):
-#   IMM = dEdX * b3
-#   (rate of change of indirect effect per unit increase in W)
-#
-# 8 sleep × 7 cog (5 tests + PC1 + PC2) × 3 pain = 168 models.
-
-def twopart_modmed(x, m, y, w, cov):
-    """Two-part a-path + moderated b-path.
-
-    b-path includes M*W interaction to test if the pain→gait effect
-    depends on the level of cognitive functioning (W).
-
-    Returns (g1, a1, b1, b3, c_prime, p_pain, e_m_pos, dEdX, imm) or None.
-    """
-    n = len(x)
-    ones = np.ones(n)
-
-    m_binary = (m > 0).astype(float)
-    n_pos = int(m_binary.sum())
-    n_zero = n - n_pos
-    if n_pos < 10 or n_zero < 3:
-        return None
-
-    # Part 1: logistic P(M>0) ~ X + cov (unmoderated)
-    X_logit = np.column_stack([ones, x, cov])
-    gamma = logistic_coefs(X_logit, m_binary)
-    g1 = gamma[1]
-    p_pain = m_binary.mean()
-
-    # Part 2: OLS M|M>0 ~ X + cov (unmoderated)
-    mask = m > 0
-    X_lin = np.column_stack([ones[mask], x[mask], cov[mask]])
-    beta_a = ols_beta(X_lin, m[mask])
-    a1 = beta_a[1]
-    e_m_pos = m[mask].mean()
-
-    # b-path: Y ~ X + M + W + M*W + cov (moderated by W)
-    # b1 = main effect of M at W=0 (mean, since W is centered)
-    # b3 = M×W interaction (how much b1 changes per unit W)
-    mw = m * w
-    Xb = np.column_stack([ones, x, m, w, mw, cov])
-    beta_b = ols_beta(Xb, y)
-    c_prime = beta_b[1]
-    b1 = beta_b[2]  # M main effect
-    b3 = beta_b[4]  # M*W interaction
-
-    # Marginal effect of X on E(M) (unmoderated a-path)
-    dEdX = g1 * e_m_pos + p_pain * a1
-
-    # IMM = dEdX * b3 (how fast the indirect effect changes per unit W)
-    imm = dEdX * b3
-
-    return g1, a1, b1, b3, c_prime, p_pain, e_m_pos, dEdX, imm
-
-
-def run_cogmod_bpath(df, outdir, n_boot, seed):
-    """Analysis 4: Cognition moderates the Pain → Gait b-path (168 models).
-
-    Tests whether cognitive functioning changes the strength of the pain-to-gait
-    relationship. The a-path (sleep→pain) is unmoderated; only the b-path
-    (pain→gait) includes a pain × cognition interaction term.
-
-    8 sleep × 3 pain × 7 cognition moderators = 168 models.
-    The 7 moderators = 5 individual tests + PC1 + PC2 (PCA composites).
-
-    For each model, we test:
-      - IMM (Index of Moderated Mediation): does the indirect effect change
-        with cognition level? IMM = dEdX * b3. If IMM is significant, the
-        mediation effect depends on how well the person thinks.
-      - Conditional indirect effects at W = -1SD, mean, +1SD: what is the
-        indirect effect for someone with low, average, or high cognition?
-    """
-    print("\n" + "=" * 70)
-    print("ANALYSIS 4: Moderated Mediation — Cognition moderates path b")
-    print("=" * 70)
-
-    cfg = COLUMN_CONFIG
-    y_col = cfg['gait_velocity']
-    cov_cols = [cfg['age'], cfg['sex']]
-    sleep_vars = list(cfg['sleep_vars'].items())
-    pain_vars = list(cfg['pain_vars'].items())
-    n_alpha = 1000000
-
-    # 7 cognitive moderators: 5 individual tests + 2 PCA composites
-    cog_moderators = list(cfg['cog_vars'].items()) + [
-        ('Cognition PC1', 'cog_pc1'),
-        ('Cognition PC2', 'cog_pc2'),
-    ]
-
-    results = []
-    for si, (x_label, x_col_name) in enumerate(sleep_vars):
-        np.random.seed(seed + si * 7)  # match original SLURM worker seed offsets
-        for w_label, w_col_name in cog_moderators:
-            for m_label, m_col_name in pain_vars:
-                print(f'  {x_label}: {w_label} x {m_label} ...', flush=True)
-
-                # Pairwise complete cases (need X, M, W, Y, and covariates)
-                cols = list(set([x_col_name, m_col_name, w_col_name, y_col] + cov_cols))
-                sub = df[cols].dropna()
-                n = len(sub)
-                if n < 30:
-                    continue
-
-                x = sub[x_col_name].values.astype(float)      # sleep predictor (X)
-                m = sub[m_col_name].values.astype(float)       # pain mediator (M)
-                y = sub[y_col].values.astype(float)            # gait outcome (Y)
-                w_raw = sub[w_col_name].values.astype(float)   # cognition moderator (W)
-                cov = sub[cov_cols].values.astype(float)
-
-                # Mean-center W so that b1 (the M main effect) represents the
-                # pain→gait effect at AVERAGE cognition, and b3 represents how
-                # much the pain→gait effect changes per unit increase in W.
-                w = w_raw - w_raw.mean()
-                w_sd = w.std(ddof=1)  # SD used for conditional probing at ±1SD
-
-                # Compute observed IMM and path coefficients
-                orig = twopart_modmed(x, m, y, w, cov)
-                if orig is None:
-                    continue
-                g1, a1, b1, b3, c_prime, p_pain, e_m_pos, dEdX, imm = orig
-
-                # --- Conditional indirect effects at 3 representative W values ---
-                # These show the indirect effect for someone at low (-1SD),
-                # average (0 = centered mean), and high (+1SD) cognition.
-                # indirect(w) = dEdX * (b1 + b3*w)
-                w_levels = {'low (-1SD)': -w_sd, 'mean': 0.0, 'high (+1SD)': w_sd}
-                cond_indirect = {}
-                for wlab, wval in w_levels.items():
-                    cond_indirect[wlab] = dEdX * (b1 + b3 * wval)
-
-                # --- Jackknife for IMM and conditional indirect effects ---
-                jack_imm = np.zeros(n)
-                jack_cind = {k: np.zeros(n) for k in w_levels}
-                for i in range(n):
-                    idx = np.concatenate([np.arange(0, i), np.arange(i + 1, n)])
-                    res_j = twopart_modmed(x[idx], m[idx], y[idx], w[idx], cov[idx])
-                    if res_j is None:
-                        jack_imm[i] = imm
-                        for wlab in w_levels:
-                            jack_cind[wlab][i] = cond_indirect[wlab]
-                    else:
-                        g1_j, a1_j, b1_j, b3_j, _, p_j, em_j, dEdX_j, imm_j = res_j
-                        jack_imm[i] = imm_j
-                        # Recompute conditional indirect from jackknife coefficients
-                        for wlab, wval in w_levels.items():
-                            jack_cind[wlab][i] = dEdX_j * (b1_j + b3_j * wval)
-
-                # --- Bootstrap for IMM and conditional indirect effects ---
-                boot_imm = np.zeros(n_boot)
-                boot_cind = {k: np.zeros(n_boot) for k in w_levels}
-                n_failed = 0
-                for i in range(n_boot):
-                    idx = np.random.randint(0, n, size=n)
-                    res_i = twopart_modmed(x[idx], m[idx], y[idx], w[idx], cov[idx])
-                    if res_i is None:
-                        boot_imm[i] = 0.0
-                        for wlab in w_levels:
-                            boot_cind[wlab][i] = 0.0
-                        n_failed += 1
-                    else:
-                        g1_i, a1_i, b1_i, b3_i, _, p_i, em_i, dEdX_i, imm_i = res_i
-                        boot_imm[i] = imm_i
-                        for wlab, wval in w_levels.items():
-                            boot_cind[wlab][i] = dEdX_i * (b1_i + b3_i * wval)
-
-                if n_failed > n_boot * 0.1:
-                    continue
-
-                # --- BCa inference ---
-                # Primary test: IMM — is the moderation significant?
-                imm_ci = bca_ci(boot_imm, imm, jack_imm)
-                imm_p = bca_pvalue(boot_imm, imm, jack_imm, n_alpha)
-
-                row = {
-                    'Sleep_X': x_label, 'Pain_M': m_label, 'Cog_W': w_label,
-                    'cog_col': w_col_name,
-                    'N': n, 'n_pain': int((m > 0).sum()), 'n_zero': int((m == 0).sum()),
-                    'g1': g1, 'a1': a1, 'b1': b1, 'b3': b3, 'c_prime': c_prime,
-                    'p_pain': p_pain, 'e_m_pos': e_m_pos, 'dEdX': dEdX,
-                    'IMM': imm, 'IMM_ci_lo': imm_ci[0], 'IMM_ci_hi': imm_ci[1], 'IMM_p': imm_p,
-                    'n_boot_failed': n_failed,
-                }
-
-                # Secondary: conditional indirect effects at low/mean/high cognition
-                # These are informative even if IMM is non-significant — they show
-                # the indirect effect size at different cognition levels.
-                for wlab in ['low (-1SD)', 'mean', 'high (+1SD)']:
-                    ci = bca_ci(boot_cind[wlab], cond_indirect[wlab], jack_cind[wlab])
-                    p = bca_pvalue(boot_cind[wlab], cond_indirect[wlab], jack_cind[wlab], n_alpha)
-                    # Create safe column name: "low_m1SD", "mean", "high_p1SD"
-                    tag = wlab.replace(' ', '_').replace('(', '').replace(')', '').replace('+', 'p').replace('-', 'm')
-                    row[f'indirect_{tag}'] = cond_indirect[wlab]
-                    row[f'indirect_{tag}_ci_lo'] = ci[0]
-                    row[f'indirect_{tag}_ci_hi'] = ci[1]
-                    row[f'indirect_{tag}_p'] = p
-                results.append(row)
-
-    rdf = pd.DataFrame(results)
-    if len(rdf) == 0:
-        print("  No valid models.")
-        return
-
-    # FDR on IMM p-values, separately within PSQI Total and Components families
-    rdf['sleep_group'] = rdf['Sleep_X'].apply(lambda x: 'PSQI' if x == 'PSQI Total' else 'Components')
-    rdf['IMM_FDR'] = np.nan
-    for fam, grp in rdf.groupby('sleep_group'):
-        fdr = bh_fdr(grp['IMM_p'].values)
-        rdf.loc[grp.index, 'IMM_FDR'] = fdr
-
-    outpath = os.path.join(outdir, 'cogmod_bpath_results.csv')
-    rdf.to_csv(outpath, index=False)
-
-    n_sig = (rdf['IMM_p'] < 0.05).sum()
-    n_fdr = (rdf['IMM_FDR'] < 0.05).sum()
-    print(f"\n  IMM: {n_sig}/{len(rdf)} uncorrected, {n_fdr}/{len(rdf)} FDR")
-    print(f"  Saved: {outpath}")
-
-
-# ============================================================
-# ANALYSIS 5: Moderated Mediation — Cognition moderates path a
-# ============================================================
-#
-# Tests whether cognition (W) moderates the Sleep → Pain a-path.
-# The b-path is unmoderated.
-#
-# Model:
-#   Part 1: P(M>0) ~ X + W + X*W + cov  → g1 (X main), g3 (X*W interaction)
-#   Part 2: M|M>0 ~ X + W + X*W + cov   → a1 (X main), a3 (X*W interaction)
-#   b-path: Y ~ X + M + cov              → b1 (M→Y), c' (X→Y direct)
-#
-# Conditional dEdX at W = w:
-#   dEdX(w) = [g1 + g3*w]*E(M|M>0) + P(M>0)*[a1 + a3*w]
-#
-# Conditional indirect:
-#   indirect(w) = dEdX(w) * b1
-#
-# IMM = [g3*E(M|M>0) + P(M>0)*a3] * b1
-#
-# 8 sleep × 5 cog (individual tests only, no PCs) × 3 pain = 120 models.
-
-def twopart_modmed_apath(x, m, y, w, cov):
-    """Two-part a-path with X*W moderation + unmoderated b-path.
-
-    Returns (g1, g3, a1, a3, b1, c_prime, p_pain, e_m_pos, dEdX, imm) or None.
-    """
-    n = len(x)
-    ones = np.ones(n)
-    xw = x * w  # sleep × cognition interaction
-
-    m_binary = (m > 0).astype(float)
-    n_pos = int(m_binary.sum())
-    n_zero = n - n_pos
-    if n_pos < 10 or n_zero < 3:
-        return None
-
-    # Part 1: logistic P(M>0) ~ X + W + X*W + cov
-    # g1 = X main effect on pain prevalence
-    # g3 = X*W interaction (does cognition change how sleep affects pain prevalence?)
-    X_logit = np.column_stack([ones, x, w, xw, cov])
-    gamma = logistic_coefs(X_logit, m_binary)
-    g1 = gamma[1]   # X main
-    g3 = gamma[3]   # X*W interaction
-    p_pain = m_binary.mean()
-
-    # Part 2: OLS M|M>0 ~ X + W + X*W + cov
-    # a1 = X main effect on pain severity (among those with pain)
-    # a3 = X*W interaction on pain severity
-    mask = m > 0
-    X_lin = np.column_stack([ones[mask], x[mask], w[mask], (x*w)[mask], cov[mask]])
-    beta_a = ols_beta(X_lin, m[mask])
-    a1 = beta_a[1]   # X main
-    a3 = beta_a[3]   # X*W interaction
-    e_m_pos = m[mask].mean()
-
-    # b-path: Y ~ X + M + cov (no W — moderation is only on the a-path)
-    Xb = np.column_stack([ones, x, m, cov])
-    beta_b = ols_beta(Xb, y)
-    c_prime = beta_b[1]
-    b1 = beta_b[2]
-
-    # dEdX at W=0 (mean, since W is centered)
-    dEdX = g1 * e_m_pos + p_pain * a1
-
-    # IMM = [g3*E(M|M>0) + P(M>0)*a3] * b1
-    # Rate of change of the indirect effect per unit increase in W
-    imm = (g3 * e_m_pos + p_pain * a3) * b1
-
-    return g1, g3, a1, a3, b1, c_prime, p_pain, e_m_pos, dEdX, imm
-
-
-def run_cogmod_apath(df, outdir, n_boot, seed):
-    """Analysis 5: Cognition moderates the Sleep → Pain a-path (120 models).
-
-    Tests whether cognitive functioning changes how strongly sleep disturbance
-    translates into pain. The moderation is on the a-path (sleep→pain),
-    while the b-path (pain→gait) is unmoderated.
-
-    8 sleep × 5 cognitive moderators × 3 pain = 120 models.
-    Only 5 individual tests (no PCA composites) are used as moderators here,
-    unlike Analysis 4 which uses 7 (5 individual + 2 PCs).
-
-    The IMM here = [g3*E(M|M>0) + P(M>0)*a3] * b1, which is the rate of
-    change of the indirect effect per unit increase in cognition. A significant
-    IMM would mean that people with better/worse cognition show a different
-    sleep→pain→gait mediation strength.
-    """
-    print("\n" + "=" * 70)
-    print("ANALYSIS 5: Moderated Mediation — Cognition moderates path a")
-    print("=" * 70)
-
-    cfg = COLUMN_CONFIG
-    y_col = cfg['gait_velocity']
-    cov_cols = [cfg['age'], cfg['sex']]
-    sleep_vars = list(cfg['sleep_vars'].items())
-    pain_vars = list(cfg['pain_vars'].items())
-    cog_moderators = list(cfg['cog_vars'].items())  # 5 individual tests only (no PCs)
-    n_alpha = 1000000
-
-    results = []
-    for si, (x_label, x_col_name) in enumerate(sleep_vars):
-        np.random.seed(seed + si * 7)  # match original SLURM worker seed offsets
-        for w_label, w_col_name in cog_moderators:
-            for m_label, m_col_name in pain_vars:
-                print(f'  {x_label}: {w_label} x {m_label} ...', flush=True)
-
-                # Pairwise complete cases
-                cols = list(set([x_col_name, m_col_name, w_col_name, y_col] + cov_cols))
-                sub = df[cols].dropna()
-                n = len(sub)
-                if n < 30:
-                    continue
-
-                x = sub[x_col_name].values.astype(float)      # sleep predictor (X)
-                m = sub[m_col_name].values.astype(float)       # pain mediator (M)
-                y = sub[y_col].values.astype(float)            # gait outcome (Y)
-                w_raw = sub[w_col_name].values.astype(float)   # cognition moderator (W)
-                cov = sub[cov_cols].values.astype(float)
-
-                # Mean-center W so that main effects (g1, a1) are interpretable
-                # as the effect at average cognition (W=0 after centering)
-                w = w_raw - w_raw.mean()
-                w_sd = w.std(ddof=1)  # for probing at ±1SD
-
-                # Compute observed IMM and path coefficients
-                orig = twopart_modmed_apath(x, m, y, w, cov)
-                if orig is None:
-                    continue
-                g1, g3, a1, a3, b1, c_prime, p_pain, e_m_pos, dEdX, imm = orig
-
-                # --- Conditional indirect effects at 3 representative W levels ---
-                # Unlike Analysis 4 where moderation was on b-path, here the
-                # a-path coefficients (both logistic g1+g3*w and OLS a1+a3*w)
-                # change with W, so dEdX itself is a function of w:
-                #   dEdX(w) = [g1 + g3*w] * E(M|M>0) + P(M>0) * [a1 + a3*w]
-                #   indirect(w) = dEdX(w) * b1
-                w_levels = {'low (-1SD)': -w_sd, 'mean': 0.0, 'high (+1SD)': w_sd}
-                cond_indirect = {}
-                for wlab, wval in w_levels.items():
-                    dEdX_w = (g1 + g3 * wval) * e_m_pos + p_pain * (a1 + a3 * wval)
-                    cond_indirect[wlab] = dEdX_w * b1
-
-                # --- Jackknife for IMM and conditional indirect effects ---
-                jack_imm = np.zeros(n)
-                jack_cind = {k: np.zeros(n) for k in w_levels}
-                for i in range(n):
-                    idx = np.concatenate([np.arange(0, i), np.arange(i + 1, n)])
-                    res_j = twopart_modmed_apath(x[idx], m[idx], y[idx], w[idx], cov[idx])
-                    if res_j is None:
-                        jack_imm[i] = imm
-                        for wlab in w_levels:
-                            jack_cind[wlab][i] = cond_indirect[wlab]
-                    else:
-                        g1_j, g3_j, a1_j, a3_j, b1_j, _, p_j, em_j, _, imm_j = res_j
-                        jack_imm[i] = imm_j
-                        # Recompute conditional indirect with jackknife coefficients
-                        for wlab, wval in w_levels.items():
-                            dEdX_j = (g1_j + g3_j * wval) * em_j + p_j * (a1_j + a3_j * wval)
-                            jack_cind[wlab][i] = dEdX_j * b1_j
-
-                # --- Bootstrap for IMM and conditional indirect effects ---
-                boot_imm = np.zeros(n_boot)
-                boot_cind = {k: np.zeros(n_boot) for k in w_levels}
-                n_failed = 0
-                for i in range(n_boot):
-                    idx = np.random.randint(0, n, size=n)
-                    res_i = twopart_modmed_apath(x[idx], m[idx], y[idx], w[idx], cov[idx])
-                    if res_i is None:
-                        boot_imm[i] = 0.0
-                        for wlab in w_levels:
-                            boot_cind[wlab][i] = 0.0
-                        n_failed += 1
-                    else:
-                        g1_i, g3_i, a1_i, a3_i, b1_i, _, p_i, em_i, _, imm_i = res_i
-                        boot_imm[i] = imm_i
-                        for wlab, wval in w_levels.items():
-                            dEdX_i = (g1_i + g3_i * wval) * em_i + p_i * (a1_i + a3_i * wval)
-                            boot_cind[wlab][i] = dEdX_i * b1_i
-
-                if n_failed > n_boot * 0.1:
-                    continue
-
-                # BCa inference for the IMM (primary test of moderation)
-                imm_ci = bca_ci(boot_imm, imm, jack_imm)
-                imm_p = bca_pvalue(boot_imm, imm, jack_imm, n_alpha)
-
-                row = {
-                    'Sleep_X': x_label, 'Pain_M': m_label, 'Cog_W': w_label,
-                    'cog_col': w_col_name,
-                    'N': n, 'n_pain': int((m > 0).sum()), 'n_zero': int((m == 0).sum()),
-                    'g1': g1, 'g3': g3, 'a1': a1, 'a3': a3,
-                    'b1': b1, 'c_prime': c_prime,
-                    'p_pain': p_pain, 'e_m_pos': e_m_pos, 'dEdX': dEdX,
-                    'IMM': imm, 'IMM_ci_lo': imm_ci[0], 'IMM_ci_hi': imm_ci[1], 'IMM_p': imm_p,
-                    'n_boot_failed': n_failed,
-                }
-                for wlab in ['low (-1SD)', 'mean', 'high (+1SD)']:
-                    ci = bca_ci(boot_cind[wlab], cond_indirect[wlab], jack_cind[wlab])
-                    p = bca_pvalue(boot_cind[wlab], cond_indirect[wlab], jack_cind[wlab], n_alpha)
-                    tag = wlab.replace(' ', '_').replace('(', '').replace(')', '').replace('+', 'p').replace('-', 'm')
-                    row[f'indirect_{tag}'] = cond_indirect[wlab]
-                    row[f'indirect_{tag}_ci_lo'] = ci[0]
-                    row[f'indirect_{tag}_ci_hi'] = ci[1]
-                    row[f'indirect_{tag}_p'] = p
-                results.append(row)
-
-    rdf = pd.DataFrame(results)
-    if len(rdf) == 0:
-        print("  No valid models.")
-        return
-
-    # FDR on IMM p-values within PSQI vs Components families
-    rdf['sleep_group'] = rdf['Sleep_X'].apply(lambda x: 'PSQI' if x == 'PSQI Total' else 'Components')
-    rdf['IMM_FDR'] = np.nan
-    for fam, grp in rdf.groupby('sleep_group'):
-        fdr = bh_fdr(grp['IMM_p'].values)
-        rdf.loc[grp.index, 'IMM_FDR'] = fdr
-
-    outpath = os.path.join(outdir, 'cogmod_apath_results.csv')
-    rdf.to_csv(outpath, index=False)
-
-    n_sig = (rdf['IMM_p'] < 0.05).sum()
-    n_fdr = (rdf['IMM_FDR'] < 0.05).sum()
-    print(f"\n  IMM: {n_sig}/{len(rdf)} uncorrected, {n_fdr}/{len(rdf)} FDR")
-    print(f"  Saved: {outpath}")
-
-
-# ============================================================
-# ANALYSIS 6: Standard Mediation — Sleep → Cognition → Gait
-# ============================================================
-#
-# Tests whether cognition mediates the sleep → gait relationship
-# (i.e., does sleep affect gait through cognitive decline, bypassing pain?).
-#
-# Standard OLS mediation (cognition is continuous):
-#   a-path: M ~ X + Age + Sex       → a1 (sleep → cognition)
-#   b-path: Y ~ X + M + Age + Sex   → b1 (cognition → gait)
-#   indirect = a1 * b1
-#
-# 8 sleep × 7 mediators (5 individual + PC1 + PC2) = 56 models.
-
-def run_sleep_cog_gait(df, outdir, n_boot, seed):
-    """Analysis 6: Standard OLS mediation — Sleep → Cognition → Gait (56 models).
-
-    Tests whether sleep disturbance affects gait through cognitive impairment,
-    BYPASSING pain entirely. This is a direct sleep→cognition→gait pathway
-    (unlike Analysis 3 which routes through pain first).
-
-    8 sleep × 7 cognitive mediators = 56 models.
-    The 7 mediators = 5 individual tests + PC1 (general cognition) + PC2
-    (speed vs fluency contrast).
-
-    Uses the same _run_standard_mediation_model() helper as Analysis 2,
-    just with different X (sleep instead of pain) and M (cognition) variables.
-
-    FDR is applied in two families (PSQI Total vs Components), same rationale
-    as Analysis 1.
-    """
-    print("\n" + "=" * 70)
-    print("ANALYSIS 6: Standard Mediation — Sleep → Cognition → Gait")
-    print("=" * 70)
-
-    cfg = COLUMN_CONFIG
-    y_col = cfg['gait_velocity']
-    cov_cols = [cfg['age'], cfg['sex']]
-    sleep_vars = list(cfg['sleep_vars'].items())
-    n_alpha = 1000000
-
-    # 7 cognitive mediators: 5 individual tests + 2 PCA composites
-    all_mediators = list(cfg['cog_vars'].items()) + [
-        ('Cognition PC1', 'cog_pc1'),
-        ('Cognition PC2', 'cog_pc2'),
-    ]
-
-    results = []
-    for si, (x_label, x_col_name) in enumerate(sleep_vars):
-        np.random.seed(seed + si * 7)  # match original SLURM worker seed offsets
-        for m_label, m_col_name in all_mediators:
-            print(f'  {x_label} -> {m_label} ...', flush=True)
-            # Reuse the standard mediation helper (same as Analysis 2)
-            res = _run_standard_mediation_model(
-                x_col_name, m_col_name, y_col, cov_cols, df, n_boot, n_alpha)
-            if res:
-                results.append({'Sleep_X': x_label, 'Cog_M': m_label,
-                                'cog_col': m_col_name, **res})
-
-    rdf = pd.DataFrame(results)
-    if len(rdf) == 0:
-        print("  No valid models.")
-        return
-
-    # FDR within PSQI Total (7 tests) vs Components (49 tests) families
-    rdf['sleep_group'] = rdf['Sleep_X'].apply(lambda x: 'PSQI' if x == 'PSQI Total' else 'Components')
-    rdf['FDR'] = np.nan
-    for fam, grp in rdf.groupby('sleep_group'):
-        fdr = bh_fdr(grp['p'].values)
-        rdf.loc[grp.index, 'FDR'] = fdr
-
-    outpath = os.path.join(outdir, 'sleep_cog_gait_results.csv')
-    rdf.to_csv(outpath, index=False)
-
-    n_sig = (rdf['p'] < 0.05).sum()
-    n_fdr = (rdf['FDR'] < 0.05).sum()
-    print(f"\n  Indirect: {n_sig}/{len(rdf)} uncorrected, {n_fdr}/{len(rdf)} FDR")
-    print(f"  Saved: {outpath}")
-
-
-# ============================================================
-# ANALYSIS 7: Summary Table (Word document)
+# SUMMARY TABLE (Word document)
 # ============================================================
 #
 # Reads the result CSVs from Analyses 1-3, extracts FDR-significant rows,
@@ -1729,30 +1158,8 @@ def run_summary_table(outdir):
         print("  Skipping Word table generation.")
         return
 
-    # --- Scale information for interpretable effect sizes ---
-    # For each predictor variable: (max_value, meaningful_step, step_label, direction_word)
-    # "meaningful_step" = a clinically/practically meaningful increment in the predictor.
-    # For 0-21 and 0-100 scales: 10% of range. For 0-3 scales: 1 point (33%).
-    # The "direction_word" describes what a higher score means (worse sleep, more pain).
-    # These are used to convert raw indirect effects (per 1-unit predictor change)
-    # into interpretable statements like "2-pt worse PSQI → X cm/s slower gait".
-    x_info = {
-        'PSQI Total':              (21,  2.1, '2-pt (10%)',  'worse'),
-        'C1: Sleep Quality':       (3,   1.0, '1-pt (33%)',  'worse'),
-        'C2: Sleep Latency':       (3,   1.0, '1-pt (33%)',  'worse'),
-        'C3: Sleep Duration':      (3,   1.0, '1-pt (33%)',  'worse'),
-        'C4: Sleep Efficiency':    (3,   1.0, '1-pt (33%)',  'worse'),
-        'C5: Sleep Disturbances':  (3,   1.0, '1-pt (33%)',  'worse'),
-        'C6: Sleep Medication':    (3,   1.0, '1-pt (33%)',  'worse'),
-        'C7: Daytime Dysfunction': (3,   1.0, '1-pt (33%)',  'worse'),
-        'WOMAC Pain':              (20,  2.0, '2-pt (10%)',  'more'),
-        'GCPS Intensity':          (100, 10.0, '10-pt (10%)', 'more'),
-        'GCPS Disability':         (100, 10.0, '10-pt (10%)', 'more'),
-    }
-    # MCID = Minimal Clinically Important Difference for gait velocity
-    # Perera et al. (2006) established 5 cm/s as a small meaningful change
-    # in preferred gait speed in older adults.
-    CLINICAL_THRESHOLD = 5.0  # cm/s
+    # Use module-level SCALE_INFO and MCID_THRESHOLD for interpretable effect sizes
+    x_info = SCALE_INFO
 
     # --- Formatting helpers for table cells ---
 
@@ -1775,29 +1182,12 @@ def run_summary_table(outdir):
         """Format effect size with 2 decimal places."""
         return f"{float(val):.2f}"
 
-    def compute_vpct(indirect, c_prime):
-        """Compute V% = percent of total effect explained by the indirect path.
-        V% = |indirect| / (|indirect| + |c'|) × 100
-        where c' is the direct effect (X→Y controlling for M).
-        Uses absolute values because indirect and direct can have opposite signs."""
-        ind = abs(float(indirect))
-        cp = abs(float(c_prime))
-        denom = ind + cp
-        if denom < 1e-10:  # guard against division by zero
-            return '\u2014'  # em dash
-        return f"{(ind / denom) * 100:.1f}%"
-
-    def compute_vpct_serial(ind2, total_ind, c_prime):
-        """V% for the serial indirect effect specifically.
-        V% = |ind2| / (|total_indirect| + |c'|) × 100
-        where total_indirect = ind1 + ind2 + ind3 (all indirect paths combined)."""
-        i2 = abs(float(ind2))
-        ti = abs(float(total_ind))
-        cp = abs(float(c_prime))
-        denom = ti + cp
-        if denom < 1e-10:
+    def fmt_vpct(val):
+        """Format a pre-computed V% value for table display."""
+        try:
+            return f"{float(val):.1f}%"
+        except (ValueError, TypeError):
             return '\u2014'
-        return f"{(i2 / denom) * 100:.1f}%"
 
     def make_interp_sleep(indirect, sleep_var):
         """Create plain-language interpretation for a sleep-based indirect effect.
@@ -1826,14 +1216,6 @@ def run_summary_table(outdir):
         }[pain_var]
         return f"{step_label} {direction} {short} \u2192 {eff:.1f} cm/s slower gait"
 
-    def is_clinical(indirect, x_var):
-        """Check if the gait change for a meaningful predictor shift meets MCID.
-        Multiplies |indirect| by the meaningful step for that predictor.
-        If the resulting gait change >= 5 cm/s, it's clinically meaningful."""
-        _, step, _, _ = x_info[x_var]
-        eff = abs(float(indirect)) * step
-        return 'Yes' if eff >= CLINICAL_THRESHOLD else 'No'
-
     def short_sleep(name):
         """Abbreviate sleep variable names to fit in narrow table columns."""
         return {
@@ -1855,28 +1237,28 @@ def run_summary_table(outdir):
     serial_path = os.path.join(outdir, 'serial_mediation_results.csv')   # Analysis 3
     pcg_path = os.path.join(outdir, 'standard_mediation_results.csv')    # Analysis 2
 
-    # Analysis 1: Sleep → Pain → Gait (FDR on the indirect effect)
+    # Analysis 1: Sleep → Pain → Gait — filter by FDR < 0.05 AND V% >= 10%
     rows_spg = []
     if os.path.exists(spg_path):
         with open(spg_path) as f:
             for r in csv.DictReader(f):
-                if float(r['FDR']) < 0.05:
+                if float(r['FDR']) < 0.05 and float(r['V_pct']) >= 10:
                     rows_spg.append(r)
 
-    # Analysis 3: Serial (FDR on ind2, the serial path through both mediators)
+    # Analysis 3: Serial — filter ind2 by FDR < 0.05 AND V% >= 10%
     rows_serial = []
     if os.path.exists(serial_path):
         with open(serial_path) as f:
             for r in csv.DictReader(f):
-                if float(r['ind2_FDR']) < 0.05:
+                if float(r['ind2_FDR']) < 0.05 and float(r['ind2_V_pct']) >= 10:
                     rows_serial.append(r)
 
-    # Analysis 2: Pain → Cognition → Gait (FDR on the indirect effect)
+    # Analysis 2: Pain → Cognition → Gait — filter by FDR < 0.05 AND V% >= 10%
     rows_pcg = []
     if os.path.exists(pcg_path):
         with open(pcg_path) as f:
             for r in csv.DictReader(f):
-                if float(r['FDR']) < 0.05:
+                if float(r['FDR']) < 0.05 and float(r['V_pct']) >= 10:
                     rows_pcg.append(r)
 
     if not rows_spg and not rows_serial and not rows_pcg:
@@ -2003,10 +1385,10 @@ def run_summary_table(outdir):
             'Sleep \u2192 Pain \u2192 Gait',
             short_sleep(r['Sleep_X']), r['Pain_M'], '\u2014',
             r['N'], fmt_eff(r['indirect']), fmt_ci(r['ci_lo'], r['ci_hi']),
-            compute_vpct(r['indirect'], r['c_prime']),
+            fmt_vpct(r['V_pct']),
             fmt_p(r['FDR']),
             make_interp_sleep(r['indirect'], r['Sleep_X']),
-            is_clinical(r['indirect'], r['Sleep_X']),
+            r['MCID'],
         ]
         row_idx = add_data_row(table, row_idx, vals)
 
@@ -2019,10 +1401,10 @@ def run_summary_table(outdir):
             'Sleep \u2192 Pain \u2192 Cog \u2192 Gait',
             short_sleep(r['Sleep_X']), r['Pain_M1'], r['Cog_M2'],
             r['N'], fmt_eff(r['ind2']), fmt_ci(r['ind2_ci_lo'], r['ind2_ci_hi']),
-            compute_vpct_serial(r['ind2'], r['total_ind'], r['c_prime']),
+            fmt_vpct(r['ind2_V_pct']),
             fmt_p(r['ind2_FDR']),
             make_interp_sleep(r['ind2'], r['Sleep_X']),
-            is_clinical(r['ind2'], r['Sleep_X']),
+            r['ind2_MCID'],
         ]
         row_idx = add_data_row(table, row_idx, vals)
 
@@ -2035,10 +1417,10 @@ def run_summary_table(outdir):
             'Pain \u2192 Cog \u2192 Gait',
             '\u2014', r['Pain_X'], r['Cog_M'],
             r['N'], fmt_eff(r['indirect']), fmt_ci(r['ci_lo'], r['ci_hi']),
-            compute_vpct(r['indirect'], r['c_prime']),
+            fmt_vpct(r['V_pct']),
             fmt_p(r['FDR']),
             make_interp_pain(r['indirect'], r['Pain_X']),
-            is_clinical(r['indirect'], r['Pain_X']),
+            r['MCID'],
         ]
         row_idx = add_data_row(table, row_idx, vals)
 
@@ -2096,27 +1478,17 @@ def main():
         description='Behavioral mediation analyses for sleep, pain, cognition, and gait.',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
-Paper analyses (run by default with --analysis all):
+Analyses (run by default with --analysis all):
   twopart         Two-part mediation: Sleep -> Pain -> Gait (24 models)
   standard        Standard mediation: Pain -> Cognition -> Gait (15 models)
   serial          Serial mediation: Sleep -> Pain -> Cognition -> Gait (120 models)
   summary_table   Word document summarizing FDR-significant results
-
-Supplementary analyses (require --supplementary flag):
-  cogmod_bpath    Moderated mediation: cognition moderates Pain -> Gait (168 models)
-  cogmod_apath    Moderated mediation: cognition moderates Sleep -> Pain (120 models)
-  sleep_cog_gait  Standard mediation: Sleep -> Cognition -> Gait (56 models)
 """)
     parser.add_argument('--data', required=True, help='Path to input CSV file')
     parser.add_argument('--analysis', default='all',
                         choices=['all', 'twopart', 'standard', 'serial',
-                                 'cogmod_bpath', 'cogmod_apath', 'sleep_cog_gait',
                                  'summary_table'],
                         help='Which analysis to run (default: all)')
-    parser.add_argument('--supplementary', action='store_true',
-                        help='Include supplementary analyses (cogmod_bpath, cogmod_apath, '
-                             'sleep_cog_gait). These require PCA and were not reported '
-                             'in the paper.')
     parser.add_argument('--outdir', default='results', help='Output directory (default: results/)')
     parser.add_argument('--n-boot', type=int, default=10000,
                         help='Number of bootstrap resamples (default: 10000)')
@@ -2124,15 +1496,6 @@ Supplementary analyses (require --supplementary flag):
                         help='Random seed (default: 42)')
 
     args = parser.parse_args()
-
-    # Supplementary analyses (not reported in the paper — all yielded null results)
-    supplementary_analyses = {'cogmod_bpath', 'cogmod_apath', 'sleep_cog_gait'}
-
-    # If a specific supplementary analysis is requested without the flag, warn and enable
-    if args.analysis in supplementary_analyses and not args.supplementary:
-        print(f"NOTE: '{args.analysis}' is a supplementary analysis (not reported in the paper).")
-        print("      Running it anyway. Use --supplementary with --analysis all to include all.")
-        args.supplementary = True
 
     # Create output directory if it doesn't exist
     os.makedirs(args.outdir, exist_ok=True)
@@ -2148,19 +1511,9 @@ Supplementary analyses (require --supplementary flag):
     df = load_and_prepare(args.data)
     print(f"  Loaded {len(df)} rows, {len(df.columns)} columns")
 
-    # PCA composites (cog_pc1, cog_pc2) are only needed for supplementary
-    # analyses that use them as moderators (cogmod_bpath) or mediators
-    # (sleep_cog_gait). The 3 paper analyses do not use PCA.
-    needs_pca = (args.supplementary and args.analysis in ('all', 'cogmod_bpath', 'sleep_cog_gait'))
-    if args.analysis in ('cogmod_bpath', 'sleep_cog_gait'):
-        needs_pca = True  # always need PCA when specifically requesting these
-    if needs_pca:
-        df = compute_pca(df)
-
     # --- Dispatch to the requested analysis ---
     analysis = args.analysis
 
-    # Paper analyses (Analyses 1-3): always run with --analysis all
     if analysis in ('all', 'twopart'):
         run_twopart_mediation(df, args.outdir, args.n_boot, args.seed)
 
@@ -2169,17 +1522,6 @@ Supplementary analyses (require --supplementary flag):
 
     if analysis in ('all', 'serial'):
         run_serial_mediation(df, args.outdir, args.n_boot, args.seed)
-
-    # Supplementary analyses (Analyses 4-6): only with --supplementary or when
-    # explicitly requested via --analysis
-    if analysis in ('cogmod_bpath',) or (analysis == 'all' and args.supplementary):
-        run_cogmod_bpath(df, args.outdir, args.n_boot, args.seed)
-
-    if analysis in ('cogmod_apath',) or (analysis == 'all' and args.supplementary):
-        run_cogmod_apath(df, args.outdir, args.n_boot, args.seed)
-
-    if analysis in ('sleep_cog_gait',) or (analysis == 'all' and args.supplementary):
-        run_sleep_cog_gait(df, args.outdir, args.n_boot, args.seed)
 
     # Summary table is last because it reads the CSVs produced by analyses 1-3
     if analysis in ('all', 'summary_table'):

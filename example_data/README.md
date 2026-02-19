@@ -48,7 +48,6 @@ The script expects the following columns. Edit the `COLUMN_CONFIG` dictionary at
 **Derived variables** (computed automatically):
 - `stroop_interference` = Stroop Color - Stroop Color-Word
 - `ruff_total_unique` = sum of Ruff Unique 1-5
-- `cog_pc1`, `cog_pc2` = PCA composites from Trail A, Trail B, Stroop CW, Ruff Total
 
 ## Sentinel Values
 
