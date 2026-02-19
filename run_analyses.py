@@ -1353,9 +1353,10 @@ def run_summary_table(outdir):
 
     def add_data_row(table, row_idx, values, font_size=9):
         """Add a data row; center-align numeric columns (index >= 4).
-        Shades the MCID cell (last column) light red when value is 'No'."""
+        Shades the entire row light red when MCID (last column) is 'No'."""
         row = table.rows[row_idx]
         mcid_col = len(values) - 1  # MCID is the last column
+        shade_row = str(values[mcid_col]) == 'No'
         for i, val in enumerate(values):
             cell = row.cells[i]
             cell.text = ''
@@ -1365,8 +1366,7 @@ def run_summary_table(outdir):
             r.font.name = 'Calibri'
             if i >= 4:
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            # Shade MCID = 'No' cells with light red background
-            if i == mcid_col and str(val) == 'No':
+            if shade_row:
                 shading = cell._tc.get_or_add_tcPr()
                 shd = docx.oxml.shared.OxmlElement('w:shd')
                 shd.set(qn('w:fill'), 'F4CCCC')
