@@ -1352,8 +1352,10 @@ def run_summary_table(outdir):
         return row_idx + 1
 
     def add_data_row(table, row_idx, values, font_size=9):
-        """Add a data row; center-align numeric columns (index >= 4)."""
+        """Add a data row; center-align numeric columns (index >= 4).
+        Shades the MCID cell (last column) light red when value is 'No'."""
         row = table.rows[row_idx]
+        mcid_col = len(values) - 1  # MCID is the last column
         for i, val in enumerate(values):
             cell = row.cells[i]
             cell.text = ''
@@ -1363,6 +1365,13 @@ def run_summary_table(outdir):
             r.font.name = 'Calibri'
             if i >= 4:
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            # Shade MCID = 'No' cells with light red background
+            if i == mcid_col and str(val) == 'No':
+                shading = cell._tc.get_or_add_tcPr()
+                shd = docx.oxml.shared.OxmlElement('w:shd')
+                shd.set(qn('w:fill'), 'F4CCCC')
+                shd.set(qn('w:val'), 'clear')
+                shading.append(shd)
         return row_idx + 1
 
     # Sort order for consistent table layout
