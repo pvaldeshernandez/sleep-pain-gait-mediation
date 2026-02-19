@@ -1460,6 +1460,7 @@ def run_summary_table(outdir):
         'in the predictor (10% of scale range; 1-pt = 33% for 0\u20133 PSQI components). '
         'MCID = meets minimal clinically important difference threshold '
         '(\u2265 5 cm/s; Perera et al., 2006). '
+        'Rows shaded in red indicate effects that did not reach the MCID. '
         'Pain paths modeled with two-part (logistic + OLS) approach for zero-inflation. '
         'FDR = false discovery rate correction applied within each path family. '
         'All cognitive mediators = Trail Making Test A (processing speed), '
