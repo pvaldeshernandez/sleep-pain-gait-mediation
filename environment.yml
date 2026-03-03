@@ -1,0 +1,8 @@
+name: spg
+dependencies:
+  - python=3.13
+  - numpy
+  - scipy
+  - pandas
+  - pip:
+    - python-docx
