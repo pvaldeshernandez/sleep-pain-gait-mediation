@@ -1126,7 +1126,7 @@ def run_serial_mediation(df, outdir, n_boot, seed):
 # Reads the result CSVs from Analyses 1-3, extracts FDR-significant rows,
 # and generates a formatted Word table with interpretation columns.
 
-def run_summary_table(outdir):
+def run_summary_table(outdir, docdir):
     """Analysis 7: Generate a formatted Word table summarizing FDR-significant results.
 
     Reads the CSV outputs from Analyses 1-3, filters to FDR-significant rows,
@@ -1470,7 +1470,7 @@ def run_summary_table(outdir):
     r.font.size = Pt(8)
     r.italic = True
 
-    outpath = os.path.join(outdir, 'summary_results_table.docx')
+    outpath = os.path.join(docdir, 'summary_results_table.docx')
     doc.save(outpath)
     print(f"  Sleep \u2192 Pain \u2192 Gait: {len(rows_spg)} FDR-significant")
     print(f"  Sleep \u2192 Pain \u2192 Cog \u2192 Gait: {len(rows_serial)} FDR-significant")
@@ -1499,7 +1499,6 @@ Analyses (run by default with --analysis all):
                         choices=['all', 'twopart', 'standard', 'serial',
                                  'summary_table'],
                         help='Which analysis to run (default: all)')
-    parser.add_argument('--outdir', default='results', help='Output directory (default: results/)')
     parser.add_argument('--n-boot', type=int, default=10000,
                         help='Number of bootstrap resamples (default: 10000)')
     parser.add_argument('--seed', type=int, default=42,
@@ -1507,13 +1506,17 @@ Analyses (run by default with --analysis all):
 
     args = parser.parse_args()
 
-    # Create output directory if it doesn't exist
-    os.makedirs(args.outdir, exist_ok=True)
+    # Output directories relative to script location
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    outdir = os.path.join(script_dir, 'results')
+    docdir = os.path.join(script_dir, 'documents')
+    os.makedirs(outdir, exist_ok=True)
+    os.makedirs(docdir, exist_ok=True)
 
     # Summary table only reads existing CSV outputs — no data loading needed.
     # This allows re-generating the table without re-running analyses.
     if args.analysis == 'summary_table':
-        run_summary_table(args.outdir)
+        run_summary_table(outdir, docdir)
         return
 
     # --- Load and prepare the data ---
@@ -1525,17 +1528,17 @@ Analyses (run by default with --analysis all):
     analysis = args.analysis
 
     if analysis in ('all', 'twopart'):
-        run_twopart_mediation(df, args.outdir, args.n_boot, args.seed)
+        run_twopart_mediation(df, outdir, args.n_boot, args.seed)
 
     if analysis in ('all', 'standard'):
-        run_standard_mediation(df, args.outdir, args.n_boot, args.seed)
+        run_standard_mediation(df, outdir, args.n_boot, args.seed)
 
     if analysis in ('all', 'serial'):
-        run_serial_mediation(df, args.outdir, args.n_boot, args.seed)
+        run_serial_mediation(df, outdir, args.n_boot, args.seed)
 
     # Summary table is last because it reads the CSVs produced by analyses 1-3
     if analysis in ('all', 'summary_table'):
-        run_summary_table(args.outdir)
+        run_summary_table(outdir, docdir)
 
     print("\nDone.")
 
