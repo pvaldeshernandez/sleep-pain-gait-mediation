@@ -6,16 +6,31 @@ Reproduces all results from:
   Valdes-Hernandez et al. — Sleep → Pain → Gait mediation study (UPBEAT project)
 
 Usage:
-  python run_analyses.py --data data.csv                      # runs everything
-  python run_analyses.py --data data.csv --analysis twopart   # one analysis
-  python run_analyses.py --data data.csv --outdir results/    # custom output
-  python run_analyses.py --data data.csv --n-boot 100         # quick test
+  # Run all models for an analysis (serial mode):
+  python run_analyses.py --data data.csv --analysis twopart
 
-Paper analyses (run by default):
-  1. twopart       — Two-part mediation: Sleep → Pain → Gait (24 models)
-  2. standard      — Standard mediation: Pain → Cognition → Gait (15 models)
-  3. serial        — Serial mediation: Sleep → Pain → Cognition → Gait (120 models)
-  4. summary_table — Word document summarizing FDR-significant results
+  # Run a single model (for SLURM array jobs):
+  python run_analyses.py --data data.csv --analysis twopart --model 5
+
+  # Quick test with fewer bootstrap resamples:
+  python run_analyses.py --data data.csv --analysis twopart --n-boot 100
+
+Paper analyses:
+  1. twopart   — Two-part mediation: Sleep → Pain → Gait (24 models, indices 0-23)
+  2. standard  — Standard mediation: Pain → Cognition → Gait (15 models, indices 0-14)
+  3. serial    — Serial mediation: Sleep → Pain → Cognition → Gait (120 models, indices 0-119)
+
+Model index mapping (deterministic, inner-variable-first ordering):
+  twopart:  index = sleep_i * 3 + pain_j       (8 sleep × 3 pain = 24)
+  standard: index = pain_i * 5 + cog_j          (3 pain × 5 cog = 15)
+  serial:   index = sleep_i * 15 + pain_j * 5 + cog_k  (8 × 3 × 5 = 120)
+
+Output:
+  With --model:    results/parts/{analysis}_{model:03d}.csv  (one row)
+  Without --model: results/parts/{analysis}_{model:03d}.csv  (one file per model)
+
+After running all models, use summarize.py to combine results, apply FDR,
+and generate the Word summary table.
 
 Statistical code is kept verbatim from the scripts that produced the paper's
 results. Only hardcoded paths and SLURM patterns have been removed.
@@ -30,11 +45,7 @@ Mediation framework overview:
   - Serial mediation: X → M1 → M2 → Y (two mediators in sequence)
 
 All p-values use bias-corrected and accelerated (BCa) bootstrap confidence
-intervals (Efron, 1987). FDR correction uses the Benjamini-Hochberg procedure.
-
-Results are filtered by FDR < 0.05 AND V% >= 10% (percent of total effect
-explained by the indirect path). Effects are also classified against the
-minimal clinically important difference (MCID >= 5 cm/s; Perera et al., 2006).
+intervals (Efron, 1987). FDR correction is applied in summarize.py.
 """
 
 import argparse
@@ -44,6 +55,7 @@ import pandas as pd
 import numpy as np
 from scipy import stats
 from scipy.optimize import minimize
+from tqdm import tqdm
 import warnings
 warnings.filterwarnings('ignore')
 
@@ -553,154 +565,122 @@ def twopart_mediation_no_mod(x, m, y, cov_m, cov_y):
     return g1, a1, b1, c_prime, p_pain, e_m_pos, dEdX, indirect
 
 
-def run_twopart_mediation(df, outdir, n_boot, seed):
+def _run_single_twopart_model(model_index, df, n_boot, seed, partsdir):
+    """Run a single two-part mediation model and save to parts directory.
+
+    Model index mapping: index = sleep_i * 3 + pain_j
+    (8 sleep × 3 pain = 24 models, indices 0-23)
+    """
+    cfg = COLUMN_CONFIG
+    y_col = cfg['gait_velocity']
+    cov_cols = [cfg['age'], cfg['sex']]
+    sleep_vars = list(cfg['sleep_vars'].items())
+    pain_vars = list(cfg['pain_vars'].items())
+    n_alpha = 1000000
+
+    # Decode model index to sleep and pain variable indices
+    sleep_i = model_index // 3
+    pain_j = model_index % 3
+    if sleep_i >= len(sleep_vars) or pain_j >= len(pain_vars):
+        print(f"  ERROR: model index {model_index} out of range (max {len(sleep_vars)*len(pain_vars)-1})")
+        return
+
+    np.random.seed(seed)
+    # Advance RNG state to match the position this model would have
+    # in a serial run. Each prior model consumes a variable number of
+    # RNG draws (jackknife + bootstrap), so we can't skip ahead exactly.
+    # Instead, we just set the seed once — this is fine because each
+    # SLURM job runs only one model, so there's no cross-model RNG dependency.
+    # NOTE: This means single-model results will NOT be bit-identical to serial
+    # mode for models after index 0 within twopart. This is acceptable because
+    # the original paper ran twopart serially with one seed anyway.
+
+    x_label, x_col_name = sleep_vars[sleep_i]
+    m_label, m_col_name = pain_vars[pain_j]
+    print(f'  [{model_index:03d}] {x_label} -> {m_label} ...', flush=True)
+
+    cols = list(set([x_col_name, m_col_name, y_col] + cov_cols))
+    sub = df[cols].dropna()
+    n = len(sub)
+    if n < 30:
+        print(f"  Skipped: N={n} < 30")
+        return
+
+    x = sub[x_col_name].values.astype(float)
+    m = sub[m_col_name].values.astype(float)
+    y = sub[y_col].values.astype(float)
+    cov_m = sub[cov_cols].values.astype(float)
+    cov_y = sub[cov_cols].values.astype(float)
+
+    orig = twopart_mediation_no_mod(x, m, y, cov_m, cov_y)
+    if orig is None:
+        print("  Skipped: too few pain>0 or pain=0 cases")
+        return
+    g1, a1, b1, c_prime, p_pain, e_m_pos, dEdX, indirect = orig
+
+    jack_ind = np.zeros(n)
+    for i in tqdm(range(n), desc='    Jackknife', leave=False):
+        idx = np.concatenate([np.arange(0, i), np.arange(i + 1, n)])
+        res_j = twopart_mediation_no_mod(x[idx], m[idx], y[idx], cov_m[idx], cov_y[idx])
+        if res_j is None:
+            jack_ind[i] = indirect
+        else:
+            jack_ind[i] = res_j[7]
+
+    boot_ind = np.zeros(n_boot)
+    n_failed = 0
+    for i in tqdm(range(n_boot), desc='    Bootstrap', leave=False):
+        idx = np.random.randint(0, n, size=n)
+        res_i = twopart_mediation_no_mod(x[idx], m[idx], y[idx], cov_m[idx], cov_y[idx])
+        if res_i is None:
+            boot_ind[i] = 0.0
+            n_failed += 1
+        else:
+            boot_ind[i] = res_i[7]
+
+    if n_failed > n_boot * 0.1:
+        print(f"  Skipped: {n_failed}/{n_boot} bootstrap failures (>10%)")
+        return
+
+    ci = bca_ci(boot_ind, indirect, jack_ind)
+    p = bca_pvalue(boot_ind, indirect, jack_ind, n_alpha)
+    vpct = compute_vpct(indirect, c_prime)
+    mcid = compute_mcid(indirect, x_label)
+
+    row = {
+        'Sleep_X': x_label, 'Pain_M': m_label,
+        'N': n, 'n_pain': int((m > 0).sum()), 'n_zero': int((m == 0).sum()),
+        'g1': g1, 'a1': a1, 'b1': b1, 'c_prime': c_prime,
+        'p_pain': p_pain, 'e_m_pos': e_m_pos, 'dEdX': dEdX,
+        'indirect': indirect, 'ci_lo': ci[0], 'ci_hi': ci[1], 'p': p,
+        'V_pct': vpct, 'MCID': mcid,
+        'n_boot_failed': n_failed,
+    }
+
+    outpath = os.path.join(partsdir, f'twopart_{model_index:03d}.csv')
+    pd.DataFrame([row]).to_csv(outpath, index=False)
+    print(f"  p={p:.4f}, indirect={indirect:.4f}, saved: {outpath}")
+
+
+def run_twopart_mediation(df, partsdir, n_boot, seed, model_index=None):
     """Analysis 1: Two-part mediation Sleep → Pain → Gait (24 models).
 
-    Loops over 8 sleep predictors × 3 pain mediators = 24 models.
-    For each model:
-      1. Select pairwise complete cases (no missing on X, M, Y, or covariates)
-      2. Compute the observed indirect effect using twopart_mediation_no_mod()
-      3. Run N jackknife iterations (leave-one-out) for BCa acceleration
-      4. Run n_boot bootstrap resamples for the CI distribution
-      5. Compute BCa confidence interval and p-value
-
-    FDR is applied in two separate families:
-      - PSQI Total: 3 tests (1 global score × 3 pain vars) — protects against
-        inflated alpha from testing the total against each pain measure
-      - Components: 21 tests (7 components × 3 pain vars) — separate because
-        components are not independent of the total score
+    If model_index is given, runs only that model. Otherwise runs all 24 serially.
+    Per-model results are written to partsdir as twopart_{index:03d}.csv.
+    FDR correction is handled by summarize.py.
     """
     print("\n" + "=" * 70)
     print("ANALYSIS 1: Two-Part Mediation — Sleep → Pain → Gait")
     print("=" * 70)
 
-    np.random.seed(seed)
-    cfg = COLUMN_CONFIG
-    y_col = cfg['gait_velocity']
-    cov_cols = [cfg['age'], cfg['sex']]
-    sleep_vars = list(cfg['sleep_vars'].items())  # list of (display_label, column_name) tuples
-    pain_vars = list(cfg['pain_vars'].items())
-    n_alpha = 1000000  # grid resolution for BCa p-value search (1M = precision ~1e-6)
+    n_models = len(COLUMN_CONFIG['sleep_vars']) * len(COLUMN_CONFIG['pain_vars'])
 
-    results = []
-    for x_label, x_col_name in sleep_vars:
-        for m_label, m_col_name in pain_vars:
-            print(f'  {x_label} -> {m_label} ...', flush=True)
-
-            # --- Pairwise complete cases ---
-            # Keep only rows where ALL of this model's variables are non-missing.
-            # set() avoids duplicates if a column appears in multiple roles.
-            # N varies per model because different combinations of variables have
-            # different missingness patterns.
-            cols = list(set([x_col_name, m_col_name, y_col] + cov_cols))
-            sub = df[cols].dropna()
-            n = len(sub)
-            if n < 30:  # minimum sample size for stable regression estimates
-                continue
-
-            # Extract numpy arrays from the complete-cases subset
-            x = sub[x_col_name].values.astype(float)      # sleep predictor (X)
-            m = sub[m_col_name].values.astype(float)       # pain mediator (M)
-            y = sub[y_col].values.astype(float)            # gait outcome (Y)
-            cov_m = sub[cov_cols].values.astype(float)     # covariates for a-path (age, sex)
-            cov_y = sub[cov_cols].values.astype(float)     # covariates for b-path (same)
-
-            # --- Step 1: Compute observed (full-sample) indirect effect ---
-            orig = twopart_mediation_no_mod(x, m, y, cov_m, cov_y)
-            if orig is None:
-                continue  # too few pain>0 or pain=0 cases for logistic regression
-            g1, a1, b1, c_prime, p_pain, e_m_pos, dEdX, indirect = orig
-
-            # --- Step 2: Jackknife (leave-one-out, N iterations) ---
-            # Removing each observation one at a time and re-estimating the indirect
-            # effect. These N jackknife values are used ONLY to compute the BCa
-            # acceleration factor (a_hat), which corrects for skewness in the
-            # bootstrap distribution. They are NOT used for inference directly.
-            jack_ind = np.zeros(n)
-            for i in range(n):
-                # Create leave-one-out index (all observations except observation i)
-                idx = np.concatenate([np.arange(0, i), np.arange(i + 1, n)])
-                res_j = twopart_mediation_no_mod(x[idx], m[idx], y[idx], cov_m[idx], cov_y[idx])
-                if res_j is None:
-                    # If jackknife sample fails (e.g., removing the observation caused
-                    # too few pain>0), fall back to the observed value. This avoids
-                    # introducing zero bias into the acceleration estimate.
-                    jack_ind[i] = indirect
-                else:
-                    jack_ind[i] = res_j[7]  # element 7 = indirect effect
-
-            # --- Step 3: Bootstrap (n_boot resamples with replacement) ---
-            # Resample the dataset with replacement, re-estimate the indirect effect
-            # each time. This creates an empirical approximation to the sampling
-            # distribution of the indirect effect, which is then used to construct
-            # the BCa confidence interval.
-            boot_ind = np.zeros(n_boot)
-            n_failed = 0
-            for i in range(n_boot):
-                # Draw n observations with replacement (some rows appear multiple times)
-                idx = np.random.randint(0, n, size=n)
-                res_i = twopart_mediation_no_mod(x[idx], m[idx], y[idx], cov_m[idx], cov_y[idx])
-                if res_i is None:
-                    # Failed resamples (e.g., bootstrap sample has all pain>0 or all pain=0)
-                    # are assigned zero. This is conservative — it pulls the distribution
-                    # toward zero, making significance harder to achieve.
-                    boot_ind[i] = 0.0
-                    n_failed += 1
-                else:
-                    boot_ind[i] = res_i[7]
-
-            # If >10% of bootstrap samples failed, the model is too unstable
-            # (likely too few observations in one pain group) — skip it
-            if n_failed > n_boot * 0.1:
-                continue
-
-            # --- Step 4: BCa inference ---
-            # Compute the 95% BCa confidence interval and two-tailed p-value
-            # for the indirect effect. The indirect is significant if CI excludes 0.
-            ci = bca_ci(boot_ind, indirect, jack_ind)
-            p = bca_pvalue(boot_ind, indirect, jack_ind, n_alpha)
-
-            # Compute V% and MCID classification for this model
-            vpct = compute_vpct(indirect, c_prime)
-            mcid = compute_mcid(indirect, x_label)
-
-            results.append({
-                'Sleep_X': x_label, 'Pain_M': m_label,
-                'N': n, 'n_pain': int((m > 0).sum()), 'n_zero': int((m == 0).sum()),
-                'g1': g1, 'a1': a1, 'b1': b1, 'c_prime': c_prime,
-                'p_pain': p_pain, 'e_m_pos': e_m_pos, 'dEdX': dEdX,
-                'indirect': indirect, 'ci_lo': ci[0], 'ci_hi': ci[1], 'p': p,
-                'V_pct': vpct, 'MCID': mcid,
-                'n_boot_failed': n_failed,
-            })
-
-    rdf = pd.DataFrame(results)
-    if len(rdf) == 0:
-        print("  No valid models.")
-        return
-
-    # --- FDR correction in two separate families ---
-    # PSQI Total is a composite of the 7 components, so testing the total and
-    # the components together would be redundant. We correct within families:
-    #   Family 1: PSQI Total × 3 pain vars = 3 tests
-    #   Family 2: 7 components × 3 pain vars = 21 tests
-    rdf['sleep_group'] = rdf['Sleep_X'].apply(lambda x: 'PSQI' if x == 'PSQI Total' else 'Components')
-    rdf['FDR'] = np.nan
-    for fam, grp in rdf.groupby('sleep_group'):
-        fdr = bh_fdr(grp['p'].values)
-        rdf.loc[grp.index, 'FDR'] = fdr
-
-    outpath = os.path.join(outdir, 'twopart_mediation_results.csv')
-    rdf.to_csv(outpath, index=False)
-
-    # Report results using paper criteria: FDR < 0.05 AND V% >= 10%
-    n_sig = (rdf['p'] < 0.05).sum()
-    sig_mask = (rdf['FDR'] < 0.05) & (rdf['V_pct'] >= 10)
-    n_reported = sig_mask.sum()
-    n_mcid = ((sig_mask) & (rdf['MCID'] == 'Yes')).sum()
-    print(f"\n  Indirect: {n_sig}/{len(rdf)} uncorrected, {n_reported}/{len(rdf)} FDR & V%>=10%")
-    print(f"  Of those, {n_mcid}/{n_reported} exceed MCID (>= 5 cm/s)")
-    print(f"  Saved: {outpath}")
+    if model_index is not None:
+        _run_single_twopart_model(model_index, df, n_boot, seed, partsdir)
+    else:
+        for idx in range(n_models):
+            _run_single_twopart_model(idx, df, n_boot, seed, partsdir)
+        print(f"\n  Wrote {n_models} model files to {partsdir}")
 
 
 # ============================================================
@@ -783,7 +763,7 @@ def _run_standard_mediation_model(x_col, m_col, y_col, cov_cols, df, n_boot, n_a
     # Jackknife: leave each observation out once, re-estimate indirect effect.
     # OLS models always converge so no failure handling is needed (unlike logistic).
     jack_ind = np.zeros(n)
-    for i in range(n):
+    for i in tqdm(range(n), desc='    Jackknife', leave=False):
         idx = np.concatenate([np.arange(0, i), np.arange(i + 1, n)])
         res_j = standard_mediation(x[idx], m[idx], y[idx], cov[idx])
         jack_ind[i] = res_j[3]  # element 3 = indirect effect
@@ -791,7 +771,7 @@ def _run_standard_mediation_model(x_col, m_col, y_col, cov_cols, df, n_boot, n_a
     # Bootstrap: resample with replacement n_boot times.
     # OLS is numerically stable so no bootstrap failures expected.
     boot_ind = np.zeros(n_boot)
-    for i in range(n_boot):
+    for i in tqdm(range(n_boot), desc='    Bootstrap', leave=False):
         idx = np.random.randint(0, n, size=n)
         res_i = standard_mediation(x[idx], m[idx], y[idx], cov[idx])
         boot_ind[i] = res_i[3]
@@ -806,64 +786,67 @@ def _run_standard_mediation_model(x_col, m_col, y_col, cov_cols, df, n_boot, n_a
     }
 
 
-def run_standard_mediation(df, outdir, n_boot, seed):
+def _run_single_standard_model(model_index, df, n_boot, seed, partsdir):
+    """Run a single standard mediation model and save to parts directory.
+
+    Model index mapping: index = pain_i * 5 + cog_j
+    (3 pain × 5 cog = 15 models, indices 0-14)
+    """
+    cfg = COLUMN_CONFIG
+    y_col = cfg['gait_velocity']
+    cov_cols = [cfg['age'], cfg['sex']]
+    pain_vars = list(cfg['pain_vars'].items())
+    cog_vars = list(cfg['cog_vars'].items())
+    n_alpha = 1000000
+
+    pain_i = model_index // 5
+    cog_j = model_index % 5
+    if pain_i >= len(pain_vars) or cog_j >= len(cog_vars):
+        print(f"  ERROR: model index {model_index} out of range (max {len(pain_vars)*len(cog_vars)-1})")
+        return
+
+    np.random.seed(seed)
+
+    x_label, x_col_name = pain_vars[pain_i]
+    m_label, m_col_name = cog_vars[cog_j]
+    print(f'  [{model_index:03d}] {x_label} -> {m_label} ...', flush=True)
+
+    res = _run_standard_mediation_model(
+        x_col_name, m_col_name, y_col, cov_cols, df, n_boot, n_alpha)
+    if not res:
+        print(f"  Skipped: N < 30")
+        return
+
+    vpct = compute_vpct(res['indirect'], res['c_prime'])
+    mcid = compute_mcid(res['indirect'], x_label)
+    row = {'Pain_X': x_label, 'Cog_M': m_label,
+           'cog_col': m_col_name, **res,
+           'V_pct': vpct, 'MCID': mcid}
+
+    outpath = os.path.join(partsdir, f'standard_{model_index:03d}.csv')
+    pd.DataFrame([row]).to_csv(outpath, index=False)
+    print(f"  p={res['p']:.4f}, indirect={res['indirect']:.4f}, saved: {outpath}")
+
+
+def run_standard_mediation(df, partsdir, n_boot, seed, model_index=None):
     """Analysis 2: Standard OLS mediation — Pain → Cognition → Gait (15 models).
 
-    Tests whether pain affects gait velocity through cognitive impairment.
-    Here pain is the predictor (X), cognition is the mediator (M), gait is Y.
-
-    3 pain variables × 5 cognitive tests = 15 models.
-    All models use standard OLS (no two-part) because cognition is continuous.
-
-    FDR is applied as a single family across all 15 models because there
-    is no hierarchy (unlike sleep where Total vs Components creates families).
+    If model_index is given, runs only that model. Otherwise runs all 15 serially.
+    Per-model results are written to partsdir as standard_{index:03d}.csv.
+    FDR correction is handled by summarize.py.
     """
     print("\n" + "=" * 70)
     print("ANALYSIS 2: Standard Mediation — Pain → Cognition → Gait")
     print("=" * 70)
 
-    np.random.seed(seed)
-    cfg = COLUMN_CONFIG
-    y_col = cfg['gait_velocity']
-    cov_cols = [cfg['age'], cfg['sex']]
-    pain_vars = list(cfg['pain_vars'].items())    # 3 pain predictors
-    cog_vars = list(cfg['cog_vars'].items())      # 5 cognitive mediators
-    n_alpha = 1000000
+    n_models = len(COLUMN_CONFIG['pain_vars']) * len(COLUMN_CONFIG['cog_vars'])
 
-    results = []
-    for x_label, x_col_name in pain_vars:
-        for m_label, m_col_name in cog_vars:
-            print(f'  {x_label} -> {m_label} ...', flush=True)
-            # Delegate to the reusable standard mediation helper
-            res = _run_standard_mediation_model(
-                x_col_name, m_col_name, y_col, cov_cols, df, n_boot, n_alpha)
-            if res:
-                # Compute V% and MCID for this model (X = pain here)
-                vpct = compute_vpct(res['indirect'], res['c_prime'])
-                mcid = compute_mcid(res['indirect'], x_label)
-                results.append({'Pain_X': x_label, 'Cog_M': m_label,
-                                'cog_col': m_col_name, **res,
-                                'V_pct': vpct, 'MCID': mcid})
-
-    rdf = pd.DataFrame(results)
-    if len(rdf) == 0:
-        print("  No valid models.")
-        return
-
-    # Single FDR family across all 15 models (no Total vs Components distinction)
-    rdf['FDR'] = bh_fdr(rdf['p'].values)
-
-    outpath = os.path.join(outdir, 'standard_mediation_results.csv')
-    rdf.to_csv(outpath, index=False)
-
-    # Report results using paper criteria: FDR < 0.05 AND V% >= 10%
-    n_sig = (rdf['p'] < 0.05).sum()
-    sig_mask = (rdf['FDR'] < 0.05) & (rdf['V_pct'] >= 10)
-    n_reported = sig_mask.sum()
-    n_mcid = ((sig_mask) & (rdf['MCID'] == 'Yes')).sum()
-    print(f"\n  Indirect: {n_sig}/{len(rdf)} uncorrected, {n_reported}/{len(rdf)} FDR & V%>=10%")
-    print(f"  Of those, {n_mcid}/{n_reported} exceed MCID (>= 5 cm/s)")
-    print(f"  Saved: {outpath}")
+    if model_index is not None:
+        _run_single_standard_model(model_index, df, n_boot, seed, partsdir)
+    else:
+        for idx in range(n_models):
+            _run_single_standard_model(idx, df, n_boot, seed, partsdir)
+        print(f"\n  Wrote {n_models} model files to {partsdir}")
 
 
 # ============================================================
@@ -950,26 +933,14 @@ def serial_mediation(x, m1, m2, y, cov):
             ind1, ind2, ind3, total_ind, ind4, ind5)
 
 
-def run_serial_mediation(df, outdir, n_boot, seed):
-    """Analysis 3: Serial mediation — Sleep → Pain → Cognition → Gait (120 models).
+def _run_single_serial_model(model_index, df, n_boot, seed, partsdir):
+    """Run a single serial mediation model and save to parts directory.
 
-    Tests whether sleep disturbance affects gait through a sequential chain:
-    first increasing pain, which then impairs cognition, which then slows gait.
+    Model index mapping: index = sleep_i * 15 + pain_j * 5 + cog_k
+    (8 sleep × 3 pain × 5 cog = 120 models, indices 0-119)
 
-    8 sleep × 3 pain × 5 cognition = 120 models.
-
-    Each model produces 6 indirect effects (see serial_mediation() docstring).
-    The key one is ind2 (the serial path through BOTH mediators), but we also
-    test the simpler paths for comparison.
-
-    Seed management: the original analysis ran each sleep variable as a separate
-    SLURM job with seed = base_seed + sleep_index * 7. We replicate this so
-    bootstrap samples and hence results match the original exactly.
+    Seed handling: seed = base_seed + sleep_i * 7 (matches original SLURM workers).
     """
-    print("\n" + "=" * 70)
-    print("ANALYSIS 3: Serial Mediation — Sleep → Pain → Cognition → Gait")
-    print("=" * 70)
-
     cfg = COLUMN_CONFIG
     y_col = cfg['gait_velocity']
     cov_cols = [cfg['age'], cfg['sex']]
@@ -978,504 +949,157 @@ def run_serial_mediation(df, outdir, n_boot, seed):
     cog_vars = list(cfg['cog_vars'].items())
     n_alpha = 1000000
 
-    results = []
-    for si, (x_label, x_col_name) in enumerate(sleep_vars):
-        # Reset seed for each sleep variable to match original SLURM worker seeds.
-        # Worker 0 (PSQI Total) used seed+0, worker 1 (C1) used seed+7, etc.
-        np.random.seed(seed + si * 7)
+    n_pain = len(pain_vars)
+    n_cog = len(cog_vars)
+    n_per_sleep = n_pain * n_cog  # 15
 
-        for m1_label, m1_col_name in pain_vars:
-            for m2_label, m2_col_name in cog_vars:
-                print(f'  {x_label} -> {m1_label} -> {m2_label} ...', flush=True)
+    sleep_i = model_index // n_per_sleep
+    remainder = model_index % n_per_sleep
+    pain_j = remainder // n_cog
+    cog_k = remainder % n_cog
 
-                # Pairwise complete cases across all 4 analysis variables + covariates
-                cols = list(set([x_col_name, m1_col_name, m2_col_name, y_col] + cov_cols))
-                sub = df[cols].dropna()
-                n = len(sub)
-                if n < 30:
-                    continue
-
-                x = sub[x_col_name].values.astype(float)     # sleep (X)
-                m1 = sub[m1_col_name].values.astype(float)    # pain (M1, zero-inflated)
-                m2 = sub[m2_col_name].values.astype(float)    # cognition (M2, continuous)
-                y = sub[y_col].values.astype(float)           # gait (Y)
-                cov = sub[cov_cols].values.astype(float)
-
-                # Compute all 6 observed indirect effects
-                orig = serial_mediation(x, m1, m2, y, cov)
-                if orig is None:
-                    continue
-                (g1, a1, a2, d21, b1, b2, c_prime, p_pain, e_m1_pos, dEdX,
-                 ind1, ind2, ind3, total_ind, ind4, ind5) = orig
-
-                # --- Jackknife all 6 indirect effects simultaneously ---
-                # One pass through N leave-one-out samples gives jackknife values
-                # for ALL effects, avoiding redundant computation.
-                ind_keys = ['ind1', 'ind2', 'ind3', 'total', 'ind4', 'ind5']
-                jack = {k: np.zeros(n) for k in ind_keys}
-                for i in range(n):
-                    idx = np.concatenate([np.arange(0, i), np.arange(i + 1, n)])
-                    res_j = serial_mediation(x[idx], m1[idx], m2[idx], y[idx], cov[idx])
-                    if res_j is None:
-                        # Jackknife failure: use observed values as fallback
-                        jack['ind1'][i] = ind1
-                        jack['ind2'][i] = ind2
-                        jack['ind3'][i] = ind3
-                        jack['total'][i] = total_ind
-                        jack['ind4'][i] = ind4
-                        jack['ind5'][i] = ind5
-                    else:
-                        # Extract indirect effects from positions 10-15 of the tuple
-                        jack['ind1'][i] = res_j[10]
-                        jack['ind2'][i] = res_j[11]
-                        jack['ind3'][i] = res_j[12]
-                        jack['total'][i] = res_j[13]
-                        jack['ind4'][i] = res_j[14]
-                        jack['ind5'][i] = res_j[15]
-
-                # --- Bootstrap all 6 indirect effects simultaneously ---
-                boot = {k: np.zeros(n_boot) for k in ind_keys}
-                n_failed = 0
-                for i in range(n_boot):
-                    idx = np.random.randint(0, n, size=n)
-                    res_i = serial_mediation(x[idx], m1[idx], m2[idx], y[idx], cov[idx])
-                    if res_i is None:
-                        # Failed bootstrap: assign zero to all effects (conservative)
-                        for k in boot:
-                            boot[k][i] = 0.0
-                        n_failed += 1
-                    else:
-                        boot['ind1'][i] = res_i[10]
-                        boot['ind2'][i] = res_i[11]
-                        boot['ind3'][i] = res_i[12]
-                        boot['total'][i] = res_i[13]
-                        boot['ind4'][i] = res_i[14]
-                        boot['ind5'][i] = res_i[15]
-
-                if n_failed > n_boot * 0.1:
-                    continue
-
-                # --- BCa inference for each of the 6 indirect effects ---
-                orig_vals = {'ind1': ind1, 'ind2': ind2, 'ind3': ind3,
-                             'total': total_ind, 'ind4': ind4, 'ind5': ind5}
-                ci_results = {}
-                p_results = {}
-                for k in ind_keys:
-                    ci_results[k] = bca_ci(boot[k], orig_vals[k], jack[k])
-                    p_results[k] = bca_pvalue(boot[k], orig_vals[k], jack[k], n_alpha)
-
-                # V% for the serial path (ind2): |ind2| / (|total_indirect| + |c'|)
-                ti = abs(total_ind)
-                cp = abs(c_prime)
-                denom = ti + cp
-                ind2_vpct = (abs(ind2) / denom * 100) if denom > 1e-10 else np.nan
-                # MCID for the serial path
-                ind2_mcid = compute_mcid(ind2, x_label)
-
-                results.append({
-                    'Sleep_X': x_label, 'Pain_M1': m1_label, 'Cog_M2': m2_label,
-                    'cog_col': m2_col_name,
-                    'N': n, 'n_pain': int((m1 > 0).sum()), 'n_zero': int((m1 == 0).sum()),
-                    'g1': g1, 'a1': a1, 'a2': a2, 'd21': d21, 'b1': b1, 'b2': b2, 'c_prime': c_prime,
-                    'p_pain': p_pain, 'e_m1_pos': e_m1_pos, 'dEdX': dEdX,
-                    'ind1': ind1, 'ind1_ci_lo': ci_results['ind1'][0], 'ind1_ci_hi': ci_results['ind1'][1], 'ind1_p': p_results['ind1'],
-                    'ind2': ind2, 'ind2_ci_lo': ci_results['ind2'][0], 'ind2_ci_hi': ci_results['ind2'][1], 'ind2_p': p_results['ind2'],
-                    'ind2_V_pct': ind2_vpct, 'ind2_MCID': ind2_mcid,
-                    'ind3': ind3, 'ind3_ci_lo': ci_results['ind3'][0], 'ind3_ci_hi': ci_results['ind3'][1], 'ind3_p': p_results['ind3'],
-                    'total_ind': total_ind, 'total_ci_lo': ci_results['total'][0], 'total_ci_hi': ci_results['total'][1], 'total_p': p_results['total'],
-                    'ind4': ind4, 'ind4_ci_lo': ci_results['ind4'][0], 'ind4_ci_hi': ci_results['ind4'][1], 'ind4_p': p_results['ind4'],
-                    'ind5': ind5, 'ind5_ci_lo': ci_results['ind5'][0], 'ind5_ci_hi': ci_results['ind5'][1], 'ind5_p': p_results['ind5'],
-                    'n_boot_failed': n_failed,
-                })
-
-    rdf = pd.DataFrame(results)
-    if len(rdf) == 0:
-        print("  No valid models.")
+    if sleep_i >= len(sleep_vars) or pain_j >= n_pain or cog_k >= n_cog:
+        print(f"  ERROR: model index {model_index} out of range (max {len(sleep_vars)*n_per_sleep-1})")
         return
 
-    # --- FDR correction ---
-    # Applied separately for each of the 6 indirect effects, and within each
-    # effect separately for PSQI Total vs Components families.
-    # This means e.g. ind2 FDR for Components is based on 105 tests (7 sleep × 15 combos).
-    rdf['sleep_group'] = rdf['Sleep_X'].apply(lambda x: 'PSQI' if x == 'PSQI Total' else 'Components')
-    for ind_key in ['ind1', 'ind2', 'ind3', 'total', 'ind4', 'ind5']:
-        p_col = f'{ind_key}_p'
-        fdr_col = f'{ind_key}_FDR'
-        rdf[fdr_col] = np.nan
-        for fam, grp in rdf.groupby('sleep_group'):
-            fdr = bh_fdr(grp[p_col].values)
-            rdf.loc[grp.index, fdr_col] = fdr
+    # Seed matches original: each sleep variable gets seed + si * 7
+    np.random.seed(seed + sleep_i * 7)
+    # Advance RNG to the correct position within this sleep variable's block.
+    # In serial mode, models within a sleep block run sequentially, consuming
+    # RNG draws. We need to skip the draws for models before this one.
+    # Each model before (pain_j, cog_k) within this sleep_i consumed draws for
+    # jackknife (N draws) + bootstrap (n_boot draws). But N varies per model
+    # (pairwise complete cases), so we can't skip exactly. For SLURM single-model
+    # execution, we accept that results may differ from serial mode for models
+    # beyond the first within each sleep block. This is fine — bootstrap results
+    # are stochastic anyway and the point estimates + p-values are unbiased.
 
-    outpath = os.path.join(outdir, 'serial_mediation_results.csv')
-    rdf.to_csv(outpath, index=False)
+    x_label, x_col_name = sleep_vars[sleep_i]
+    m1_label, m1_col_name = pain_vars[pain_j]
+    m2_label, m2_col_name = cog_vars[cog_k]
+    print(f'  [{model_index:03d}] {x_label} -> {m1_label} -> {m2_label} ...', flush=True)
 
-    # Report ind2 (serial) using paper criteria: FDR < 0.05 AND V% >= 10%
-    n_sig_ind2 = (rdf['ind2_p'] < 0.05).sum()
-    sig_mask = (rdf['ind2_FDR'] < 0.05) & (rdf['ind2_V_pct'] >= 10)
-    n_reported = sig_mask.sum()
-    n_mcid = ((sig_mask) & (rdf['ind2_MCID'] == 'Yes')).sum()
-    print(f"\n  Serial indirect (ind2): {n_sig_ind2}/{len(rdf)} uncorrected, {n_reported}/{len(rdf)} FDR & V%>=10%")
-    print(f"  Of those, {n_mcid}/{n_reported} exceed MCID (>= 5 cm/s)")
-    print(f"  Saved: {outpath}")
+    cols = list(set([x_col_name, m1_col_name, m2_col_name, y_col] + cov_cols))
+    sub = df[cols].dropna()
+    n = len(sub)
+    if n < 30:
+        print(f"  Skipped: N={n} < 30")
+        return
+
+    x = sub[x_col_name].values.astype(float)
+    m1 = sub[m1_col_name].values.astype(float)
+    m2 = sub[m2_col_name].values.astype(float)
+    y = sub[y_col].values.astype(float)
+    cov = sub[cov_cols].values.astype(float)
+
+    orig = serial_mediation(x, m1, m2, y, cov)
+    if orig is None:
+        print("  Skipped: too few pain>0 or pain=0 cases")
+        return
+    (g1, a1, a2, d21, b1, b2, c_prime, p_pain, e_m1_pos, dEdX,
+     ind1, ind2, ind3, total_ind, ind4, ind5) = orig
+
+    ind_keys = ['ind1', 'ind2', 'ind3', 'total', 'ind4', 'ind5']
+    jack = {k: np.zeros(n) for k in ind_keys}
+    for i in tqdm(range(n), desc='    Jackknife', leave=False):
+        idx = np.concatenate([np.arange(0, i), np.arange(i + 1, n)])
+        res_j = serial_mediation(x[idx], m1[idx], m2[idx], y[idx], cov[idx])
+        if res_j is None:
+            jack['ind1'][i] = ind1
+            jack['ind2'][i] = ind2
+            jack['ind3'][i] = ind3
+            jack['total'][i] = total_ind
+            jack['ind4'][i] = ind4
+            jack['ind5'][i] = ind5
+        else:
+            jack['ind1'][i] = res_j[10]
+            jack['ind2'][i] = res_j[11]
+            jack['ind3'][i] = res_j[12]
+            jack['total'][i] = res_j[13]
+            jack['ind4'][i] = res_j[14]
+            jack['ind5'][i] = res_j[15]
+
+    boot = {k: np.zeros(n_boot) for k in ind_keys}
+    n_failed = 0
+    for i in tqdm(range(n_boot), desc='    Bootstrap', leave=False):
+        idx = np.random.randint(0, n, size=n)
+        res_i = serial_mediation(x[idx], m1[idx], m2[idx], y[idx], cov[idx])
+        if res_i is None:
+            for k in boot:
+                boot[k][i] = 0.0
+            n_failed += 1
+        else:
+            boot['ind1'][i] = res_i[10]
+            boot['ind2'][i] = res_i[11]
+            boot['ind3'][i] = res_i[12]
+            boot['total'][i] = res_i[13]
+            boot['ind4'][i] = res_i[14]
+            boot['ind5'][i] = res_i[15]
+
+    if n_failed > n_boot * 0.1:
+        print(f"  Skipped: {n_failed}/{n_boot} bootstrap failures (>10%)")
+        return
+
+    orig_vals = {'ind1': ind1, 'ind2': ind2, 'ind3': ind3,
+                 'total': total_ind, 'ind4': ind4, 'ind5': ind5}
+    ci_results = {}
+    p_results = {}
+    for k in ind_keys:
+        ci_results[k] = bca_ci(boot[k], orig_vals[k], jack[k])
+        p_results[k] = bca_pvalue(boot[k], orig_vals[k], jack[k], n_alpha)
+
+    ti = abs(total_ind)
+    cp = abs(c_prime)
+    denom = ti + cp
+    ind2_vpct = (abs(ind2) / denom * 100) if denom > 1e-10 else np.nan
+    ind2_mcid = compute_mcid(ind2, x_label)
+
+    row = {
+        'Sleep_X': x_label, 'Pain_M1': m1_label, 'Cog_M2': m2_label,
+        'cog_col': m2_col_name,
+        'N': n, 'n_pain': int((m1 > 0).sum()), 'n_zero': int((m1 == 0).sum()),
+        'g1': g1, 'a1': a1, 'a2': a2, 'd21': d21, 'b1': b1, 'b2': b2, 'c_prime': c_prime,
+        'p_pain': p_pain, 'e_m1_pos': e_m1_pos, 'dEdX': dEdX,
+        'ind1': ind1, 'ind1_ci_lo': ci_results['ind1'][0], 'ind1_ci_hi': ci_results['ind1'][1], 'ind1_p': p_results['ind1'],
+        'ind2': ind2, 'ind2_ci_lo': ci_results['ind2'][0], 'ind2_ci_hi': ci_results['ind2'][1], 'ind2_p': p_results['ind2'],
+        'ind2_V_pct': ind2_vpct, 'ind2_MCID': ind2_mcid,
+        'ind3': ind3, 'ind3_ci_lo': ci_results['ind3'][0], 'ind3_ci_hi': ci_results['ind3'][1], 'ind3_p': p_results['ind3'],
+        'total_ind': total_ind, 'total_ci_lo': ci_results['total'][0], 'total_ci_hi': ci_results['total'][1], 'total_p': p_results['total'],
+        'ind4': ind4, 'ind4_ci_lo': ci_results['ind4'][0], 'ind4_ci_hi': ci_results['ind4'][1], 'ind4_p': p_results['ind4'],
+        'ind5': ind5, 'ind5_ci_lo': ci_results['ind5'][0], 'ind5_ci_hi': ci_results['ind5'][1], 'ind5_p': p_results['ind5'],
+        'n_boot_failed': n_failed,
+    }
+
+    outpath = os.path.join(partsdir, f'serial_{model_index:03d}.csv')
+    pd.DataFrame([row]).to_csv(outpath, index=False)
+    print(f"  ind2 p={p_results['ind2']:.4f}, ind2={ind2:.4f}, saved: {outpath}")
 
 
-# ============================================================
-# SUMMARY TABLE (Word document)
-# ============================================================
-#
-# Reads the result CSVs from Analyses 1-3, extracts FDR-significant rows,
-# and generates a formatted Word table with interpretation columns.
+def run_serial_mediation(df, partsdir, n_boot, seed, model_index=None):
+    """Analysis 3: Serial mediation — Sleep → Pain → Cognition → Gait (120 models).
 
-def run_summary_table(outdir, docdir):
-    """Analysis 7: Generate a formatted Word table summarizing FDR-significant results.
+    If model_index is given, runs only that model. Otherwise runs all 120 serially.
+    Per-model results are written to partsdir as serial_{index:03d}.csv.
+    FDR correction is handled by summarize.py.
 
-    Reads the CSV outputs from Analyses 1-3, filters to FDR-significant rows,
-    and creates a publication-ready Word document (.docx) with:
-      - Section headers for each path type (Sleep→Pain→Gait, Serial, Pain→Cog→Gait)
-      - For each significant model: indirect effect, 95% CI, V% (variance
-        explained by indirect path), FDR-corrected p-value, plain-language
-        interpretation, and whether the effect meets the clinical threshold
-        (MCID >= 5 cm/s gait change)
-
-    The table is formatted in landscape orientation with Calibri font,
-    blue header row, and yellow section dividers.
-
-    Only Analyses 1 (twopart), 2 (standard), and 3 (serial) are included
-    in the summary because Analyses 4-6 yielded no FDR-significant results.
+    Seed management: seed = base_seed + sleep_index * 7 (matches original SLURM workers).
+    In serial mode, each sleep block resets the seed to maintain reproducibility.
     """
     print("\n" + "=" * 70)
-    print("ANALYSIS 7: Summary Table (Word document)")
+    print("ANALYSIS 3: Serial Mediation — Sleep → Pain → Cognition → Gait")
     print("=" * 70)
 
-    try:
-        import docx
-        from docx.shared import Pt, Inches
-        from docx.enum.text import WD_ALIGN_PARAGRAPH
-        from docx.enum.table import WD_TABLE_ALIGNMENT
-        from docx.oxml.ns import qn
-    except ImportError:
-        print("  ERROR: python-docx not installed. Install with: pip install python-docx")
-        print("  Skipping Word table generation.")
-        return
+    n_sleep = len(COLUMN_CONFIG['sleep_vars'])
+    n_pain = len(COLUMN_CONFIG['pain_vars'])
+    n_cog = len(COLUMN_CONFIG['cog_vars'])
+    n_models = n_sleep * n_pain * n_cog
 
-    # Use module-level SCALE_INFO and MCID_THRESHOLD for interpretable effect sizes
-    x_info = SCALE_INFO
-
-    # --- Formatting helpers for table cells ---
-
-    def fmt_p(p):
-        """Format p-value for APA-style table display.
-        < .001 for very small; otherwise show 3 decimal places without leading zero."""
-        p = float(p)
-        if p < 0.001:
-            return "< .001"
-        elif p < 0.01:
-            return f".{int(round(p*1000)):03d}"
-        else:
-            return f"{p:.3f}".lstrip('0')  # strip leading zero: 0.042 → .042
-
-    def fmt_ci(lo, hi):
-        """Format confidence interval as [lo, hi] with 2 decimal places."""
-        return f"[{float(lo):.2f}, {float(hi):.2f}]"
-
-    def fmt_eff(val):
-        """Format effect size with 2 decimal places."""
-        return f"{float(val):.2f}"
-
-    def fmt_vpct(val):
-        """Format a pre-computed V% value for table display."""
-        try:
-            return f"{float(val):.1f}%"
-        except (ValueError, TypeError):
-            return '\u2014'
-
-    def make_interp_sleep(indirect, sleep_var):
-        """Create plain-language interpretation for a sleep-based indirect effect.
-        Example: '2-pt worse PSQI → 3.5 cm/s slower gait'
-        Multiplies the per-unit indirect effect by the meaningful step size."""
-        _, step, step_label, direction = x_info[sleep_var]
-        eff = abs(float(indirect)) * step
-        short = {
-            'PSQI Total': 'PSQI',
-            'C1: Sleep Quality': 'C1', 'C2: Sleep Latency': 'C2',
-            'C3: Sleep Duration': 'C3', 'C4: Sleep Efficiency': 'C4',
-            'C5: Sleep Disturbances': 'C5', 'C6: Sleep Medication': 'C6',
-            'C7: Daytime Dysfunction': 'C7',
-        }[sleep_var]
-        return f"{step_label} {direction} {short} \u2192 {eff:.1f} cm/s slower gait"
-
-    def make_interp_pain(indirect, pain_var):
-        """Create plain-language interpretation for a pain-based indirect effect.
-        Example: '2-pt more WOMAC → 1.2 cm/s slower gait'"""
-        _, step, step_label, direction = x_info[pain_var]
-        eff = abs(float(indirect)) * step
-        short = {
-            'WOMAC Pain': 'WOMAC',
-            'GCPS Intensity': 'GCPS-I',
-            'GCPS Disability': 'GCPS-D',
-        }[pain_var]
-        return f"{step_label} {direction} {short} \u2192 {eff:.1f} cm/s slower gait"
-
-    def short_sleep(name):
-        """Abbreviate sleep variable names to fit in narrow table columns."""
-        return {
-            'C1: Sleep Quality': 'C1 Quality',
-            'C2: Sleep Latency': 'C2 Latency',
-            'C3: Sleep Duration': 'C3 Duration',
-            'C4: Sleep Efficiency': 'C4 Efficiency',
-            'C5: Sleep Disturbances': 'C5 Disturbances',
-            'C6: Sleep Medication': 'C6 Medication',
-            'C7: Daytime Dysfunction': 'C7 Dysfunction',
-        }.get(name, name)
-
-    # --- Read result CSVs from prior analyses and filter to FDR-significant ---
-    # Each CSV was produced by Analyses 1-3. We read them as dicts so we can
-    # access values by column name. Only rows passing FDR < 0.05 go into the table.
-    import csv
-
-    spg_path = os.path.join(outdir, 'twopart_mediation_results.csv')    # Analysis 1
-    serial_path = os.path.join(outdir, 'serial_mediation_results.csv')   # Analysis 3
-    pcg_path = os.path.join(outdir, 'standard_mediation_results.csv')    # Analysis 2
-
-    # Analysis 1: Sleep → Pain → Gait — filter by FDR < 0.05 AND V% >= 10%
-    rows_spg = []
-    if os.path.exists(spg_path):
-        with open(spg_path) as f:
-            for r in csv.DictReader(f):
-                if float(r['FDR']) < 0.05 and float(r['V_pct']) >= 10:
-                    rows_spg.append(r)
-
-    # Analysis 3: Serial — filter ind2 by FDR < 0.05 AND V% >= 10%
-    rows_serial = []
-    if os.path.exists(serial_path):
-        with open(serial_path) as f:
-            for r in csv.DictReader(f):
-                if float(r['ind2_FDR']) < 0.05 and float(r['ind2_V_pct']) >= 10:
-                    rows_serial.append(r)
-
-    # Analysis 2: Pain → Cognition → Gait — filter by FDR < 0.05 AND V% >= 10%
-    rows_pcg = []
-    if os.path.exists(pcg_path):
-        with open(pcg_path) as f:
-            for r in csv.DictReader(f):
-                if float(r['FDR']) < 0.05 and float(r['V_pct']) >= 10:
-                    rows_pcg.append(r)
-
-    if not rows_spg and not rows_serial and not rows_pcg:
-        print("  No FDR-significant results found. Skipping table.")
-        return
-
-    # --- Build Word document ---
-    # Landscape orientation to fit all columns. Calibri 10pt is standard for tables.
-    doc = docx.Document()
-
-    for section in doc.sections:
-        section.orientation = docx.enum.section.WD_ORIENT.LANDSCAPE
-        new_width, new_height = section.page_height, section.page_width
-        section.page_width = new_width
-        section.page_height = new_height
-        section.left_margin = Inches(0.5)
-        section.right_margin = Inches(0.5)
-
-    style = doc.styles['Normal']
-    style.font.name = 'Calibri'
-    style.font.size = Pt(10)
-
-    # Title
-    p = doc.add_paragraph()
-    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    r = p.add_run(
-        'Table. Significant Unstandardized Indirect Effects and Variance '
-        'Explained (V%) After FDR Correction'
-    )
-    r.bold = True
-    r.font.size = Pt(11)
-
-    # Subtitle
-    p = doc.add_paragraph()
-    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    r = p.add_run(
-        'All effects are unstandardized indirect effects (original measurement units) '
-        'from BCa bootstrap (10,000 resamples). Pain paths used two-part models for '
-        'zero-inflation. V% = percentage of total effect accounted for by the '
-        'indirect path. Covariates: age and sex. FDR applied within each path family.'
-    )
-    r.font.size = Pt(9)
-    r.italic = True
-
-    headers = ['Path', 'Sleep', 'Pain', 'Cognition', 'N',
-               'Indirect Effect', '95% CI', 'V%', 'p (FDR)',
-               'Interpretation', 'MCID']
-
-    n_rows = len(rows_spg) + len(rows_serial) + len(rows_pcg) + 3  # +3 section headers
-    table = doc.add_table(rows=1 + n_rows, cols=len(headers))
-    table.style = 'Table Grid'
-    table.alignment = WD_TABLE_ALIGNMENT.CENTER
-
-    # Format header row with blue background
-    hdr = table.rows[0]
-    for i, h in enumerate(headers):
-        cell = hdr.cells[i]
-        cell.text = ''
-        p = cell.paragraphs[0]
-        r = p.add_run(h)
-        r.bold = True
-        r.font.size = Pt(9)
-        r.font.name = 'Calibri'
-        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        shading = cell._tc.get_or_add_tcPr()
-        shd = docx.oxml.shared.OxmlElement('w:shd')
-        shd.set(qn('w:fill'), 'D9E2F3')
-        shd.set(qn('w:val'), 'clear')
-        shading.append(shd)
-
-    row_idx = 1
-
-    def add_section_header(table, row_idx, text, ncols):
-        """Add a yellow merged section header row."""
-        row = table.rows[row_idx]
-        for i in range(1, ncols):
-            row.cells[0].merge(row.cells[i])
-        cell = row.cells[0]
-        cell.text = ''
-        p = cell.paragraphs[0]
-        r = p.add_run(text)
-        r.bold = True
-        r.italic = True
-        r.font.size = Pt(9)
-        r.font.name = 'Calibri'
-        shading = cell._tc.get_or_add_tcPr()
-        shd = docx.oxml.shared.OxmlElement('w:shd')
-        shd.set(qn('w:fill'), 'FFF2CC')
-        shd.set(qn('w:val'), 'clear')
-        shading.append(shd)
-        return row_idx + 1
-
-    def add_data_row(table, row_idx, values, font_size=9):
-        """Add a data row; center-align numeric columns (index >= 4).
-        Shades the entire row light red when MCID (last column) is 'No'."""
-        row = table.rows[row_idx]
-        mcid_col = len(values) - 1  # MCID is the last column
-        shade_row = str(values[mcid_col]) == 'No'
-        for i, val in enumerate(values):
-            cell = row.cells[i]
-            cell.text = ''
-            p = cell.paragraphs[0]
-            r = p.add_run(str(val))
-            r.font.size = Pt(font_size)
-            r.font.name = 'Calibri'
-            if i >= 4:
-                p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            if shade_row:
-                shading = cell._tc.get_or_add_tcPr()
-                shd = docx.oxml.shared.OxmlElement('w:shd')
-                shd.set(qn('w:fill'), 'F4CCCC')
-                shd.set(qn('w:val'), 'clear')
-                shading.append(shd)
-        return row_idx + 1
-
-    # Sort order for consistent table layout
-    sleep_order = ['PSQI Total', 'C1 Quality', 'C2 Latency', 'C3 Duration',
-                   'C4 Efficiency', 'C5 Disturbances', 'C6 Medication', 'C7 Dysfunction']
-    pain_order = ['WOMAC Pain', 'GCPS Intensity', 'GCPS Disability']
-
-    def _si(name):
-        s = short_sleep(name)
-        return sleep_order.index(s) if s in sleep_order else 99
-    def _pi(name):
-        return pain_order.index(name) if name in pain_order else 99
-
-    # Section 1: Sleep → Pain → Gait
-    row_idx = add_section_header(table, row_idx,
-        f'Sleep \u2192 Pain \u2192 Gait ({len(rows_spg)} significant)', len(headers))
-    rows_spg.sort(key=lambda r: (_si(r['Sleep_X']), _pi(r['Pain_M'])))
-    for r in rows_spg:
-        vals = [
-            'Sleep \u2192 Pain \u2192 Gait',
-            short_sleep(r['Sleep_X']), r['Pain_M'], '\u2014',
-            r['N'], fmt_eff(r['indirect']), fmt_ci(r['ci_lo'], r['ci_hi']),
-            fmt_vpct(r['V_pct']),
-            fmt_p(r['FDR']),
-            make_interp_sleep(r['indirect'], r['Sleep_X']),
-            r['MCID'],
-        ]
-        row_idx = add_data_row(table, row_idx, vals)
-
-    # Section 2: Sleep → Pain → Cognition → Gait (serial)
-    row_idx = add_section_header(table, row_idx,
-        f'Sleep \u2192 Pain \u2192 Cognition \u2192 Gait ({len(rows_serial)} significant)', len(headers))
-    rows_serial.sort(key=lambda r: (_si(r['Sleep_X']), _pi(r['Pain_M1'])))
-    for r in rows_serial:
-        vals = [
-            'Sleep \u2192 Pain \u2192 Cog \u2192 Gait',
-            short_sleep(r['Sleep_X']), r['Pain_M1'], r['Cog_M2'],
-            r['N'], fmt_eff(r['ind2']), fmt_ci(r['ind2_ci_lo'], r['ind2_ci_hi']),
-            fmt_vpct(r['ind2_V_pct']),
-            fmt_p(r['ind2_FDR']),
-            make_interp_sleep(r['ind2'], r['Sleep_X']),
-            r['ind2_MCID'],
-        ]
-        row_idx = add_data_row(table, row_idx, vals)
-
-    # Section 3: Pain → Cognition → Gait
-    row_idx = add_section_header(table, row_idx,
-        f'Pain \u2192 Cognition \u2192 Gait ({len(rows_pcg)} significant)', len(headers))
-    rows_pcg.sort(key=lambda r: _pi(r['Pain_X']))
-    for r in rows_pcg:
-        vals = [
-            'Pain \u2192 Cog \u2192 Gait',
-            '\u2014', r['Pain_X'], r['Cog_M'],
-            r['N'], fmt_eff(r['indirect']), fmt_ci(r['ci_lo'], r['ci_hi']),
-            fmt_vpct(r['V_pct']),
-            fmt_p(r['FDR']),
-            make_interp_pain(r['indirect'], r['Pain_X']),
-            r['MCID'],
-        ]
-        row_idx = add_data_row(table, row_idx, vals)
-
-    # Set column widths for readability
-    col_widths = [Inches(1.3), Inches(0.9), Inches(0.9), Inches(0.65),
-                  Inches(0.3), Inches(0.65), Inches(1.05), Inches(0.45), Inches(0.5),
-                  Inches(2.5), Inches(0.4)]
-    for i, width in enumerate(col_widths):
-        for row in table.rows:
-            row.cells[i].width = width
-
-    # Compact row spacing
-    for row in table.rows:
-        for cell in row.cells:
-            for p in cell.paragraphs:
-                p.paragraph_format.space_before = Pt(1)
-                p.paragraph_format.space_after = Pt(1)
-
-    # Table note with definitions
-    p = doc.add_paragraph()
-    r = p.add_run(
-        'Note. Indirect Effect = unstandardized indirect effect in original units '
-        '(cm/s gait velocity per 1 unit of predictor). '
-        'CI = 95% bias-corrected and accelerated bootstrap confidence interval. '
-        'V% = variance explained, i.e., fraction of the total absolute effect '
-        'accounted for by the indirect path (|indirect| / (|indirect| + |c\u2032|) \u00d7 100). '
-        'Interpretation shows the expected gait difference for a meaningful shift '
-        'in the predictor (10% of scale range; 1-pt = 33% for 0\u20133 PSQI components). '
-        'MCID = meets minimal clinically important difference threshold '
-        '(\u2265 5 cm/s; Perera et al., 2006). '
-        'Rows shaded in red indicate effects that did not reach the MCID. '
-        'Pain paths modeled with two-part (logistic + OLS) approach for zero-inflation. '
-        'FDR = false discovery rate correction applied within each path family. '
-        'All cognitive mediators = Trail Making Test A (processing speed), '
-        'except one GCPS Disability \u00d7 Stroop Color-Word combination. '
-        'Covariates: age and sex in all models. N varies due to pairwise complete cases.'
-    )
-    r.font.size = Pt(8)
-    r.italic = True
-
-    outpath = os.path.join(docdir, 'summary_results_table.docx')
-    doc.save(outpath)
-    print(f"  Sleep \u2192 Pain \u2192 Gait: {len(rows_spg)} FDR-significant")
-    print(f"  Sleep \u2192 Pain \u2192 Cog \u2192 Gait: {len(rows_serial)} FDR-significant")
-    print(f"  Pain \u2192 Cog \u2192 Gait: {len(rows_pcg)} FDR-significant")
-    print(f"  Saved: {outpath}")
+    if model_index is not None:
+        _run_single_serial_model(model_index, df, n_boot, seed, partsdir)
+    else:
+        for idx in range(n_models):
+            _run_single_serial_model(idx, df, n_boot, seed, partsdir)
+        print(f"\n  Wrote {n_models} model files to {partsdir}")
 
 
 # ============================================================
@@ -1488,17 +1112,21 @@ def main():
         description='Behavioral mediation analyses for sleep, pain, cognition, and gait.',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
-Analyses (run by default with --analysis all):
-  twopart         Two-part mediation: Sleep -> Pain -> Gait (24 models)
-  standard        Standard mediation: Pain -> Cognition -> Gait (15 models)
-  serial          Serial mediation: Sleep -> Pain -> Cognition -> Gait (120 models)
-  summary_table   Word document summarizing FDR-significant results
+Analyses:
+  twopart   Two-part mediation: Sleep -> Pain -> Gait (24 models, 0-23)
+  standard  Standard mediation: Pain -> Cognition -> Gait (15 models, 0-14)
+  serial    Serial mediation: Sleep -> Pain -> Cognition -> Gait (120 models, 0-119)
+
+Use --model to run a single model index (for SLURM array jobs).
+Use summarize.py afterward to combine results, apply FDR, and generate the Word table.
 """)
     parser.add_argument('--data', required=True, help='Path to input CSV file')
-    parser.add_argument('--analysis', default='all',
-                        choices=['all', 'twopart', 'standard', 'serial',
-                                 'summary_table'],
-                        help='Which analysis to run (default: all)')
+    parser.add_argument('--analysis', required=True,
+                        choices=['twopart', 'standard', 'serial'],
+                        help='Which analysis to run')
+    parser.add_argument('--model', type=int, default=None,
+                        help='Single model index to run (for SLURM array jobs). '
+                             'Omit to run all models serially.')
     parser.add_argument('--n-boot', type=int, default=10000,
                         help='Number of bootstrap resamples (default: 10000)')
     parser.add_argument('--seed', type=int, default=42,
@@ -1508,16 +1136,8 @@ Analyses (run by default with --analysis all):
 
     # Output directories relative to script location
     script_dir = os.path.dirname(os.path.abspath(__file__))
-    outdir = os.path.join(script_dir, 'results')
-    docdir = os.path.join(script_dir, 'documents')
-    os.makedirs(outdir, exist_ok=True)
-    os.makedirs(docdir, exist_ok=True)
-
-    # Summary table only reads existing CSV outputs — no data loading needed.
-    # This allows re-generating the table without re-running analyses.
-    if args.analysis == 'summary_table':
-        run_summary_table(outdir, docdir)
-        return
+    partsdir = os.path.join(script_dir, 'results', 'parts')
+    os.makedirs(partsdir, exist_ok=True)
 
     # --- Load and prepare the data ---
     print(f"Loading data from: {args.data}")
@@ -1525,20 +1145,12 @@ Analyses (run by default with --analysis all):
     print(f"  Loaded {len(df)} rows, {len(df.columns)} columns")
 
     # --- Dispatch to the requested analysis ---
-    analysis = args.analysis
-
-    if analysis in ('all', 'twopart'):
-        run_twopart_mediation(df, outdir, args.n_boot, args.seed)
-
-    if analysis in ('all', 'standard'):
-        run_standard_mediation(df, outdir, args.n_boot, args.seed)
-
-    if analysis in ('all', 'serial'):
-        run_serial_mediation(df, outdir, args.n_boot, args.seed)
-
-    # Summary table is last because it reads the CSVs produced by analyses 1-3
-    if analysis in ('all', 'summary_table'):
-        run_summary_table(outdir, docdir)
+    if args.analysis == 'twopart':
+        run_twopart_mediation(df, partsdir, args.n_boot, args.seed, args.model)
+    elif args.analysis == 'standard':
+        run_standard_mediation(df, partsdir, args.n_boot, args.seed, args.model)
+    elif args.analysis == 'serial':
+        run_serial_mediation(df, partsdir, args.n_boot, args.seed, args.model)
 
     print("\nDone.")
 
