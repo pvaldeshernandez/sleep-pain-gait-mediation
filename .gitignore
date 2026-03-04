@@ -1,0 +1,6 @@
+# Data and results — kept outside repo
+figures/
+results/
+logs/
+__pycache__/
+*.pyc
