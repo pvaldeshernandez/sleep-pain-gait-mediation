@@ -37,6 +37,7 @@ sys.path.insert(0, SCRIPT_DIR)
 from run_analyses import (
     load_and_prepare,
     COLUMN_CONFIG,
+    logistic_coefs,
     twopart_mediation_no_mod,
     standard_mediation,
     serial_mediation,
@@ -185,6 +186,261 @@ def ols_with_diagnostics(X, y):
 
 
 # ---------------------------------------------------------------------------
+# GLM Cook's Distance for logistic regression
+# ---------------------------------------------------------------------------
+def logistic_cooks_distance(X, y_binary):
+    """Compute Cook's D for a logistic regression (GLM with binomial family).
+
+    Uses the fitted coefficients from logistic_coefs (scipy BFGS), then
+    computes the weighted hat matrix and Pearson residuals to get Cook's D.
+
+    D_i = (r_P_i^2 / p) * (h_i / (1 - h_i)^2)
+
+    where r_P_i are Pearson residuals and h_i are diagonal elements of the
+    IRLS-weighted hat matrix H = W^{1/2} X (X' W X)^{-1} X' W^{1/2}.
+
+    Parameters:
+        X: (n, k) design matrix with intercept column
+        y_binary: (n,) binary outcome (0 or 1)
+
+    Returns:
+        cooks_d: (n,) array of Cook's distances
+    """
+    n, k = X.shape
+    beta = logistic_coefs(X, y_binary)
+
+    # Predicted probabilities
+    z = X @ beta
+    z = np.clip(z, -500, 500)
+    mu = 1.0 / (1.0 + np.exp(-z))
+
+    # Clamp mu away from 0/1 to avoid division by zero in weights
+    mu = np.clip(mu, 1e-10, 1 - 1e-10)
+
+    # IRLS working weights: w_i = mu_i * (1 - mu_i)
+    w = mu * (1.0 - mu)
+
+    # Weighted hat matrix: H = sqrt(W) X (X'WX)^{-1} X' sqrt(W)
+    sqrt_w = np.sqrt(w)
+    Xw = X * sqrt_w[:, None]  # sqrt(W) @ X
+    XtWX = Xw.T @ Xw          # = X' W X
+    try:
+        XtWX_inv = np.linalg.inv(XtWX)
+    except np.linalg.LinAlgError:
+        XtWX_inv = np.linalg.pinv(XtWX)
+    H = Xw @ XtWX_inv @ Xw.T
+    h = np.diag(H)
+
+    # Pearson residuals: (y - mu) / sqrt(mu * (1 - mu))
+    pearson_resid = (y_binary - mu) / np.sqrt(w)
+
+    # Cook's D for GLM
+    # D_i = (r_P_i^2 / p) * (h_i / (1 - h_i)^2)
+    h_safe = np.clip(h, 0, 1 - 1e-10)
+    cooks_d = (pearson_resid ** 2 / k) * (h_safe / (1 - h_safe) ** 2)
+
+    return cooks_d
+
+
+# ---------------------------------------------------------------------------
+# Per-path Cook's D computation
+# ---------------------------------------------------------------------------
+def compute_all_path_cooks(sub, mcfg):
+    """Compute Cook's D for every regression path in the mediation model.
+
+    Returns an OrderedDict of:
+        {path_label: {'cooks_d': array, 'n': int, 'full_indices': array,
+                      'threshold': float, 'flagged': array, 'equation': str,
+                      'type': str}}
+
+    For subset paths (a-path OLS among M>0), full_indices maps subset rows
+    back to the original dataframe row indices. For full-sample paths,
+    full_indices is np.arange(N).
+    """
+    from collections import OrderedDict
+    results = OrderedDict()
+    n = len(sub)
+    cov_cols = mcfg['cov_cols']
+    ones = np.ones(n)
+
+    if mcfg['analysis'] == 'twopart':
+        x_col = mcfg['x_col']
+        m_col = mcfg['m_col']
+        y_col = mcfg['y_col']
+        x_label = mcfg['x_label']
+        m_label = mcfg['m_label']
+
+        # a-path logistic: P(M>0) ~ X + Age + Sex (full N)
+        m_binary = (sub[m_col].values > 0).astype(float)
+        X_logit = np.column_stack([ones, sub[x_col].values, sub[cov_cols].values])
+        cd = logistic_cooks_distance(X_logit, m_binary)
+        threshold = 4.0 / n
+        results['a-path (logistic)'] = {
+            'cooks_d': cd, 'n': n, 'full_indices': np.arange(n),
+            'threshold': threshold,
+            'flagged': np.where(cd > threshold)[0],
+            'equation': f'P({m_label}>0) ~ {x_label} + Age + Sex',
+            'type': 'logistic',
+        }
+
+        # a-path OLS: M|M>0 ~ X + Age + Sex (subset)
+        mask = sub[m_col].values > 0
+        subset_idx = np.where(mask)[0]
+        n_pos = len(subset_idx)
+        if n_pos > 0:
+            X_ols_sub = np.column_stack([
+                np.ones(n_pos),
+                sub[x_col].values[mask],
+                sub[cov_cols].values[mask],
+            ])
+            y_sub = sub[m_col].values[mask]
+            _, _, _, cd_sub, _ = ols_with_diagnostics(X_ols_sub, y_sub)
+            threshold_sub = 4.0 / n_pos
+            flagged_sub = np.where(cd_sub > threshold_sub)[0]
+            results['a-path (OLS, M>0)'] = {
+                'cooks_d': cd_sub, 'n': n_pos,
+                'full_indices': subset_idx,
+                'threshold': threshold_sub,
+                'flagged': subset_idx[flagged_sub],  # mapped to full indices
+                'equation': f'{m_label}|{m_label}>0 ~ {x_label} + Age + Sex',
+                'type': 'ols',
+            }
+
+        # b-path OLS: Y ~ X + M + Age + Sex (full N)
+        X_bpath = np.column_stack([
+            ones, sub[x_col].values, sub[m_col].values, sub[cov_cols].values,
+        ])
+        _, _, _, cd_b, _ = ols_with_diagnostics(X_bpath, sub[y_col].values)
+        threshold_b = 4.0 / n
+        results['b-path (OLS)'] = {
+            'cooks_d': cd_b, 'n': n, 'full_indices': np.arange(n),
+            'threshold': threshold_b,
+            'flagged': np.where(cd_b > threshold_b)[0],
+            'equation': f'Gait ~ {x_label} + {m_label} + Age + Sex',
+            'type': 'ols',
+        }
+
+    elif mcfg['analysis'] == 'serial':
+        x_col = mcfg['x_col']
+        m1_col = mcfg['m1_col']
+        m2_col = mcfg['m2_col']
+        y_col = mcfg['y_col']
+        x_label = mcfg['x_label']
+        m1_label = mcfg['m1_label']
+        m2_label = mcfg['m2_label']
+
+        # a-path logistic: P(M1>0) ~ X + Age + Sex (full N)
+        m1_binary = (sub[m1_col].values > 0).astype(float)
+        X_logit = np.column_stack([ones, sub[x_col].values, sub[cov_cols].values])
+        cd = logistic_cooks_distance(X_logit, m1_binary)
+        threshold = 4.0 / n
+        results['a-path (logistic)'] = {
+            'cooks_d': cd, 'n': n, 'full_indices': np.arange(n),
+            'threshold': threshold,
+            'flagged': np.where(cd > threshold)[0],
+            'equation': f'P({m1_label}>0) ~ {x_label} + Age + Sex',
+            'type': 'logistic',
+        }
+
+        # a-path OLS: M1|M1>0 ~ X + Age + Sex (subset)
+        mask = sub[m1_col].values > 0
+        subset_idx = np.where(mask)[0]
+        n_pos = len(subset_idx)
+        if n_pos > 0:
+            X_ols_sub = np.column_stack([
+                np.ones(n_pos),
+                sub[x_col].values[mask],
+                sub[cov_cols].values[mask],
+            ])
+            y_sub = sub[m1_col].values[mask]
+            _, _, _, cd_sub, _ = ols_with_diagnostics(X_ols_sub, y_sub)
+            threshold_sub = 4.0 / n_pos
+            flagged_sub = np.where(cd_sub > threshold_sub)[0]
+            results['a-path (OLS, M1>0)'] = {
+                'cooks_d': cd_sub, 'n': n_pos,
+                'full_indices': subset_idx,
+                'threshold': threshold_sub,
+                'flagged': subset_idx[flagged_sub],
+                'equation': f'{m1_label}|{m1_label}>0 ~ {x_label} + Age + Sex',
+                'type': 'ols',
+            }
+
+        # d-path OLS: M2 ~ X + M1 + Age + Sex (full N)
+        X_dpath = np.column_stack([
+            ones, sub[x_col].values, sub[m1_col].values, sub[cov_cols].values,
+        ])
+        _, _, _, cd_d, _ = ols_with_diagnostics(X_dpath, sub[m2_col].values)
+        threshold_d = 4.0 / n
+        results['d-path (OLS)'] = {
+            'cooks_d': cd_d, 'n': n, 'full_indices': np.arange(n),
+            'threshold': threshold_d,
+            'flagged': np.where(cd_d > threshold_d)[0],
+            'equation': f'{m2_label} ~ {x_label} + {m1_label} + Age + Sex',
+            'type': 'ols',
+        }
+
+        # b-path OLS: Y ~ X + M1 + M2 + Age + Sex (full N)
+        X_bpath = np.column_stack([
+            ones, sub[x_col].values, sub[m1_col].values,
+            sub[m2_col].values, sub[cov_cols].values,
+        ])
+        _, _, _, cd_b, _ = ols_with_diagnostics(X_bpath, sub[y_col].values)
+        threshold_b = 4.0 / n
+        results['b-path (OLS)'] = {
+            'cooks_d': cd_b, 'n': n, 'full_indices': np.arange(n),
+            'threshold': threshold_b,
+            'flagged': np.where(cd_b > threshold_b)[0],
+            'equation': f'Gait ~ {x_label} + {m1_label} + {m2_label} + Age + Sex',
+            'type': 'ols',
+        }
+
+    elif mcfg['analysis'] == 'standard':
+        x_col = mcfg['x_col']
+        m_col = mcfg['m_col']
+        y_col = mcfg['y_col']
+        x_label = mcfg['x_label']
+        m_label = mcfg['m_label']
+
+        # a-path OLS: M ~ X + Age + Sex (full N)
+        X_apath = np.column_stack([
+            ones, sub[x_col].values, sub[cov_cols].values,
+        ])
+        _, _, _, cd_a, _ = ols_with_diagnostics(X_apath, sub[m_col].values)
+        threshold_a = 4.0 / n
+        results['a-path (OLS)'] = {
+            'cooks_d': cd_a, 'n': n, 'full_indices': np.arange(n),
+            'threshold': threshold_a,
+            'flagged': np.where(cd_a > threshold_a)[0],
+            'equation': f'{m_label} ~ {x_label} + Age + Sex',
+            'type': 'ols',
+        }
+
+        # b-path OLS: Y ~ X + M + Age + Sex (full N)
+        X_bpath = np.column_stack([
+            ones, sub[x_col].values, sub[m_col].values, sub[cov_cols].values,
+        ])
+        _, _, _, cd_b, _ = ols_with_diagnostics(X_bpath, sub[y_col].values)
+        threshold_b = 4.0 / n
+        results['b-path (OLS)'] = {
+            'cooks_d': cd_b, 'n': n, 'full_indices': np.arange(n),
+            'threshold': threshold_b,
+            'flagged': np.where(cd_b > threshold_b)[0],
+            'equation': f'Gait ~ {x_label} + {m_label} + Age + Sex',
+            'type': 'ols',
+        }
+
+    return results
+
+
+def union_flagged_indices(path_cooks):
+    """Return sorted array of unique flagged indices across all paths."""
+    all_flagged = set()
+    for info in path_cooks.values():
+        all_flagged.update(info['flagged'].tolist())
+    return np.array(sorted(all_flagged), dtype=int)
+
+
+# ---------------------------------------------------------------------------
 # Figure 1: Univariate distributions
 # ---------------------------------------------------------------------------
 def fig_univariate(sub, mcfg, fig_dir):
@@ -222,10 +478,11 @@ def fig_univariate(sub, mcfg, fig_dir):
                        color='red', marker='v', s=80, zorder=5,
                        label=f'3-SD outliers (n={len(outlier_idx)})')
 
-        ax.set_xlabel(label)
-        ax.set_ylabel('Count')
-        ax.legend(fontsize=8, loc='upper right')
-        ax.set_title(label)
+        ax.set_xlabel(label, fontsize=14)
+        ax.set_ylabel('Count', fontsize=14)
+        ax.tick_params(labelsize=12)
+        ax.legend(fontsize=10, loc='upper right')
+        ax.set_title(label, fontsize=15)
 
     # Reposition outlier markers after ylim is finalized
     for ax, col in zip(axes, var_cols):
@@ -244,7 +501,7 @@ def fig_univariate(sub, mcfg, fig_dir):
                        np.full(len(outlier_idx), ymax * 0.95),
                        color='red', marker='v', s=80, zorder=5)
 
-    fig.suptitle('Univariate Distributions with 3-SD Boundaries', fontsize=14, y=1.02)
+    fig.suptitle('Univariate Distributions with 3-SD Boundaries', fontsize=16, y=1.02)
     plt.tight_layout()
     outpath = os.path.join(fig_dir, 'fig_univariate.png')
     fig.savefig(outpath, dpi=300, bbox_inches='tight')
@@ -254,52 +511,106 @@ def fig_univariate(sub, mcfg, fig_dir):
 
 
 # ---------------------------------------------------------------------------
-# Figure 2: Bivariate scatter + Cook's D coloring
+# Figure 2: Bivariate scatter per regression path, colored by path Cook's D
 # ---------------------------------------------------------------------------
-def fig_bivariate(sub, mcfg, fig_dir):
-    """Scatter plots for pairwise relationships, colored by Cook's D."""
-    pairs = mcfg['pairs']
-    n_pairs = len(pairs)
+def fig_bivariate(sub, mcfg, path_cooks, fig_dir):
+    """Scatter plot per regression path: key predictor vs outcome,
+    colored by that path's Cook's D with 4/N-flagged observations annotated."""
 
-    if n_pairs <= 3:
-        fig, axes = plt.subplots(1, n_pairs, figsize=(5 * n_pairs, 4.8))
-    else:
-        # 2x2 for serial (4 pairs)
-        fig, axes = plt.subplots(2, 2, figsize=(11, 9.5))
-        axes = axes.flatten()
+    # Define scatter axes per path: (x_col, y_col) for the key relationship
+    scatter_specs = []
+    if mcfg['analysis'] == 'twopart':
+        # a-logistic: X vs M (binary shown as jittered 0/1)
+        # a-OLS (M>0): X vs M among M>0
+        # b-OLS: M vs Y
+        scatter_specs = [
+            ('a-path (logistic)', mcfg['x_col'], mcfg['m_col'],
+             mcfg['x_label'], mcfg['m_label']),
+            ('a-path (OLS, M>0)', mcfg['x_col'], mcfg['m_col'],
+             mcfg['x_label'], f"{mcfg['m_label']} (M>0 only)"),
+            ('b-path (OLS)', mcfg['m_col'], mcfg['y_col'],
+             mcfg['m_label'], mcfg['y_label']),
+        ]
+    elif mcfg['analysis'] == 'serial':
+        scatter_specs = [
+            ('a-path (logistic)', mcfg['x_col'], mcfg['m1_col'],
+             mcfg['x_label'], mcfg['m1_label']),
+            ('a-path (OLS, M1>0)', mcfg['x_col'], mcfg['m1_col'],
+             mcfg['x_label'], f"{mcfg['m1_label']} (M1>0 only)"),
+            ('d-path (OLS)', mcfg['m1_col'], mcfg['m2_col'],
+             mcfg['m1_label'], mcfg['m2_label']),
+            ('b-path (OLS)', mcfg['m2_col'], mcfg['y_col'],
+             mcfg['m2_label'], mcfg['y_label']),
+        ]
+    elif mcfg['analysis'] == 'standard':
+        scatter_specs = [
+            ('a-path (OLS)', mcfg['x_col'], mcfg['m_col'],
+             mcfg['x_label'], mcfg['m_label']),
+            ('b-path (OLS)', mcfg['m_col'], mcfg['y_col'],
+             mcfg['m_label'], mcfg['y_label']),
+        ]
 
-    if n_pairs == 1:
+    # Filter to paths that exist in path_cooks
+    scatter_specs = [s for s in scatter_specs if s[0] in path_cooks]
+    n_panels = len(scatter_specs)
+
+    fig, axes = plt.subplots(1, n_panels, figsize=(5.5 * n_panels, 5))
+    if n_panels == 1:
         axes = [axes]
 
-    for ax, (xcol, ycol, title) in zip(axes, pairs):
-        xv = sub[xcol].values
-        yv = sub[ycol].values
-        n = len(xv)
+    for ax, (path_label, xcol, ycol, xlabel, ylabel) in zip(axes, scatter_specs):
+        info = path_cooks[path_label]
+        full_idx = info['full_indices']
+        cd = info['cooks_d']
+        threshold = info['threshold']
+        flagged = info['flagged']
 
-        ones = np.ones(n)
-        X = np.column_stack([ones, xv])
-        _, _, _, cooks_d, _ = ols_with_diagnostics(X, yv)
+        # Get data for this path's observations
+        xv = sub[xcol].values[full_idx]
+        yv = sub[ycol].values[full_idx]
 
-        slope, intercept, r_value, p_value, _ = stats.linregress(xv, yv)
-        xline = np.linspace(xv.min(), xv.max(), 100)
-        yline = intercept + slope * xline
+        # For logistic path, jitter the binary outcome for visibility
+        if info['type'] == 'logistic':
+            yv_binary = (yv > 0).astype(float)
+            jitter = np.random.RandomState(42).uniform(-0.08, 0.08, len(yv_binary))
+            yv_plot = yv_binary + jitter
+            ylabel_plot = f'P({ylabel}>0)'
+        else:
+            yv_plot = yv
+            ylabel_plot = ylabel
 
-        sc = ax.scatter(xv, yv, c=cooks_d, cmap='YlOrRd', s=30, alpha=0.8,
+        sc = ax.scatter(xv, yv_plot, c=cd, cmap='YlOrRd', s=30, alpha=0.8,
                         edgecolors='gray', linewidths=0.3, zorder=3)
-        ax.plot(xline, yline, 'k-', lw=1.5, alpha=0.7, zorder=2)
 
-        top3 = np.argsort(cooks_d)[-3:]
-        for idx in top3:
-            ax.annotate(f'{idx}', (xv[idx], yv[idx]),
-                        fontsize=8, color='firebrick', fontweight='bold',
-                        xytext=(5, 5), textcoords='offset points')
+        # Regression line — skip for logistic path (binary outcome)
+        if info['type'] != 'logistic':
+            slope, intercept, r_value, p_value, _ = stats.linregress(xv, yv_plot)
+            xline = np.linspace(xv.min(), xv.max(), 100)
+            yline = intercept + slope * xline
+            ax.plot(xline, yline, 'k-', lw=1.5, alpha=0.7, zorder=2)
 
-        ax.set_xlabel(xcol.replace('_', ' ').title())
-        ax.set_ylabel(ycol.replace('_', ' ').title())
-        ax.set_title(f'{title}\nr={r_value:.3f}, p={p_value:.3f}', fontsize=11)
+        # Annotate 4/N-flagged observations (using full-sample indices)
+        for fi in flagged:
+            # Find position in this path's subset
+            pos = np.where(full_idx == fi)[0]
+            if len(pos) > 0:
+                pi = pos[0]
+                ax.annotate(f'#{fi}', (xv[pi], yv_plot[pi]),
+                            fontsize=7, color='firebrick', fontweight='bold',
+                            xytext=(5, 5), textcoords='offset points')
+
+        ax.set_xlabel(xlabel)
+        ax.set_ylabel(ylabel_plot)
+        n_obs = info['n']
+        if info['type'] == 'logistic':
+            ax.set_title(f"{path_label} (N={n_obs})", fontsize=10)
+        else:
+            ax.set_title(f"{path_label} (N={n_obs})\nr={r_value:.3f}, p={p_value:.3f}",
+                         fontsize=10)
         plt.colorbar(sc, ax=ax, label="Cook's D", fraction=0.046, pad=0.04)
 
-    fig.suptitle('Bivariate Relationships Colored by Cook\'s Distance', fontsize=14, y=1.03)
+    fig.suptitle(f'Bivariate Relationships by Path: {mcfg["title_str"]}',
+                 fontsize=13, y=1.03)
     plt.tight_layout()
     outpath = os.path.join(fig_dir, 'fig_bivariate.png')
     fig.savefig(outpath, dpi=300, bbox_inches='tight')
@@ -308,63 +619,68 @@ def fig_bivariate(sub, mcfg, fig_dir):
 
 
 # ---------------------------------------------------------------------------
-# Figure 3: Cook's D for the b-path regression
+# Figure 3: Cook's D for every regression path (multi-panel)
 # ---------------------------------------------------------------------------
 def fig_cooks_distance(sub, mcfg, fig_dir):
-    """Cook's D bar plot for the full b-path regression."""
-    n = len(sub)
-    ones = np.ones(n)
+    """Multi-panel Cook's D bar plot — one subplot per regression path.
 
-    # Build design matrix: intercept + model predictors + covariates
-    pred_arrays = [ones]
-    for col in mcfg['bpath_cols']:
-        pred_arrays.append(sub[col].values)
-    for col in mcfg['cov_cols']:
-        pred_arrays.append(sub[col].values)
-    X = np.column_stack(pred_arrays)
-    y = sub[mcfg['y_col']].values
+    Returns (union_flagged, path_cooks_dict).
+    """
+    path_cooks = compute_all_path_cooks(sub, mcfg)
+    n_paths = len(path_cooks)
+    panel_height = 4.0
+    fig, axes = plt.subplots(n_paths, 1,
+                             figsize=(12, panel_height * n_paths),
+                             squeeze=False)
+    axes = axes.flatten()
 
-    _, _, _, cooks_d, _ = ols_with_diagnostics(X, y)
-    threshold = 4.0 / n
+    for ax, (path_label, info) in zip(axes, path_cooks.items()):
+        cd = info['cooks_d']
+        threshold = info['threshold']
+        n_obs = info['n']
 
-    sorted_idx = np.argsort(cooks_d)[::-1]
-    sorted_d = cooks_d[sorted_idx]
+        sorted_idx = np.argsort(cd)[::-1]
+        sorted_d = cd[sorted_idx]
 
-    flagged_mask = cooks_d > threshold
-    flagged_indices = np.where(flagged_mask)[0]
+        colors = ['firebrick' if sorted_d[i] > threshold else 'steelblue'
+                  for i in range(len(sorted_d))]
+        ax.bar(range(len(sorted_d)), sorted_d, color=colors, width=1.0,
+               edgecolor='none', alpha=0.8)
+        ax.axhline(threshold, color='firebrick', ls='--', lw=1.5,
+                   label=f'4/N = {threshold:.4f}')
 
-    fig, ax = plt.subplots(figsize=(12, 5))
+        # Annotate flagged observations
+        above = [(i, sorted_d[i], sorted_idx[i])
+                 for i in range(len(sorted_d)) if sorted_d[i] > threshold]
+        for rank, (i, d_val, obs_idx) in enumerate(above):
+            # For subset paths, show the full-sample index
+            full_idx = info['full_indices'][obs_idx]
+            y_offset = 8 + (rank % 2) * 10
+            ax.annotate(f'#{full_idx}', (i, d_val),
+                        fontsize=8, ha='center', va='bottom',
+                        color='firebrick', fontweight='bold',
+                        xytext=(0, y_offset), textcoords='offset points',
+                        arrowprops=dict(arrowstyle='-', color='firebrick',
+                                        lw=0.5, alpha=0.5))
 
-    colors = ['firebrick' if sorted_d[i] > threshold else 'steelblue'
-              for i in range(len(sorted_d))]
-    ax.bar(range(len(sorted_d)), sorted_d, color=colors, width=1.0,
-           edgecolor='none', alpha=0.8)
-    ax.axhline(threshold, color='firebrick', ls='--', lw=1.5,
-               label=f'4/N = {threshold:.4f}')
+        n_flagged = len(info['flagged'])
+        ax.set_xlabel('Observation (sorted by Cook\'s D)')
+        ax.set_ylabel('Cook\'s Distance')
+        ax.set_title(
+            f"{path_label}: {info['equation']}  (N={n_obs})\n"
+            f"{n_flagged} obs above 4/N = {threshold:.4f}",
+            fontsize=11)
+        ax.legend(fontsize=9, loc='upper right')
 
-    above = [(i, sorted_d[i], sorted_idx[i]) for i in range(len(sorted_d)) if sorted_d[i] > threshold]
-    for rank, (i, d_val, obs_idx) in enumerate(above):
-        y_offset = 8 + (rank % 2) * 10
-        ax.annotate(f'#{obs_idx}', (i, d_val),
-                    fontsize=8, ha='center', va='bottom',
-                    color='firebrick', fontweight='bold',
-                    xytext=(0, y_offset), textcoords='offset points',
-                    arrowprops=dict(arrowstyle='-', color='firebrick',
-                                    lw=0.5, alpha=0.5))
-
-    ax.set_xlabel('Observation (sorted by Cook\'s D)')
-    ax.set_ylabel('Cook\'s Distance')
-    ax.set_title(
-        f"Cook's Distance: {mcfg['bpath_title']}\n"
-        f'{len(flagged_indices)} observations above 4/N threshold',
-        fontsize=13)
-    ax.legend(fontsize=10)
+    fig.suptitle(f"Cook's Distance Per Path: {mcfg['title_str']}", fontsize=14, y=1.01)
     plt.tight_layout()
     outpath = os.path.join(fig_dir, 'fig_cooks_distance.png')
     fig.savefig(outpath, dpi=300, bbox_inches='tight')
     plt.close(fig)
     print(f"  Saved: {outpath}")
-    return flagged_indices, cooks_d, threshold
+
+    flagged_union = union_flagged_indices(path_cooks)
+    return flagged_union, path_cooks
 
 
 # ---------------------------------------------------------------------------
@@ -425,31 +741,39 @@ def _subset_arrays(arrays, idx):
     return {k: v[idx] for k, v in arrays.items()}
 
 
+def _short_label(label):
+    """Shorten a variable label: strip component prefix after colon."""
+    return label.split(':')[0].strip() if ':' in label else label
+
+
 def _drop_obs_label(mcfg, sub, drop_idx):
-    """Build a descriptive label for a dropped observation."""
+    """Build a single-line descriptive label for a dropped observation."""
     if mcfg['analysis'] == 'twopart':
         x_val = sub[mcfg['x_col']].iloc[drop_idx]
         m_val = sub[mcfg['m_col']].iloc[drop_idx]
         y_val = sub[mcfg['y_col']].iloc[drop_idx]
-        x_short = mcfg['x_label'].split(':')[0].strip() if ':' in mcfg['x_label'] else mcfg['x_label']
-        m_short = mcfg['m_label'].split(':')[0].strip() if ':' in mcfg['m_label'] else mcfg['m_label']
-        return f'Drop #{drop_idx} ({x_short}={x_val:.0f}, {m_short}={m_val:.0f}, Gait={y_val:.0f})'
+        x_short = _short_label(mcfg['x_label'])
+        m_short = _short_label(mcfg['m_label'])
+        return f'#{drop_idx} ({x_short}={x_val:.0f}, {m_short}={m_val:.0f}, Gait={y_val:.0f})'
 
     elif mcfg['analysis'] == 'standard':
         x_val = sub[mcfg['x_col']].iloc[drop_idx]
         m_val = sub[mcfg['m_col']].iloc[drop_idx]
         y_val = sub[mcfg['y_col']].iloc[drop_idx]
-        x_short = mcfg['x_label'].split(':')[0].strip() if ':' in mcfg['x_label'] else mcfg['x_label']
-        m_short = mcfg['m_label'].split(':')[0].strip() if ':' in mcfg['m_label'] else mcfg['m_label']
-        return f'Drop #{drop_idx} ({x_short}={x_val:.0f}, {m_short}={m_val:.0f}, Gait={y_val:.0f})'
+        x_short = _short_label(mcfg['x_label'])
+        m_short = _short_label(mcfg['m_label'])
+        return f'#{drop_idx} ({x_short}={x_val:.0f}, {m_short}={m_val:.0f}, Gait={y_val:.0f})'
 
     elif mcfg['analysis'] == 'serial':
         x_val = sub[mcfg['x_col']].iloc[drop_idx]
         m1_val = sub[mcfg['m1_col']].iloc[drop_idx]
         m2_val = sub[mcfg['m2_col']].iloc[drop_idx]
         y_val = sub[mcfg['y_col']].iloc[drop_idx]
-        x_short = mcfg['x_label'].split(':')[0].strip() if ':' in mcfg['x_label'] else mcfg['x_label']
-        return f'Drop #{drop_idx} ({x_short}={x_val:.0f}, M1={m1_val:.0f}, M2={m2_val:.0f}, Gait={y_val:.0f})'
+        x_short = _short_label(mcfg['x_label'])
+        m1_short = _short_label(mcfg['m1_label'])
+        m2_short = _short_label(mcfg['m2_label'])
+        return (f'#{drop_idx} ({x_short}={x_val:.0f}, {m1_short}={m1_val:.0f}, '
+                f'{m2_short}={m2_val:.0f}, Gait={y_val:.0f})')
 
 
 # ---------------------------------------------------------------------------
@@ -464,16 +788,20 @@ def fig_sensitivity(sub, mcfg, flagged_indices, fig_dir, n_boot=5000):
     arrays_full = _extract_arrays(sub, mcfg)
     n_full = len(sub)
 
-    # Indirect effect label depends on analysis type
+    # Indirect effect label depends on analysis type — use actual variable names
     if analysis == 'twopart':
         effect_label = 'Indirect Effect (ab)'
-        effect_name = 'Two-Part Mediation Indirect Effect'
+        effect_name = (f"Two-Part Mediation Indirect Effect\n"
+                       f"{mcfg['x_label']} \u2192 {mcfg['m_label']} \u2192 Gait Velocity")
     elif analysis == 'standard':
         effect_label = 'Indirect Effect (ab)'
-        effect_name = 'Standard Mediation Indirect Effect'
+        effect_name = (f"Standard Mediation Indirect Effect\n"
+                       f"{mcfg['x_label']} \u2192 {mcfg['m_label']} \u2192 Gait Velocity")
     elif analysis == 'serial':
         effect_label = 'Serial Indirect Effect (ind2)'
-        effect_name = 'Serial Mediation ind2 (X\u2192M1\u2192M2\u2192Y)'
+        effect_name = (f"Serial Mediation ind2\n"
+                       f"{mcfg['x_label']} \u2192 {mcfg['m1_label']} \u2192 "
+                       f"{mcfg['m2_label']} \u2192 Gait Velocity")
 
     # --- Full-sample estimate with bootstrap CI ---
     print("  Computing full-sample mediation with bootstrap...")
@@ -558,31 +886,32 @@ def fig_sensitivity(sub, mcfg, flagged_indices, fig_dir, n_boot=5000):
 
     # --- Plot ---
     n_res = len(results)
-    fig, ax = plt.subplots(figsize=(9, max(4, 1.0 + 0.6 * n_res)))
+    row_height = 0.65  # compact vertical spacing
+    fig, ax = plt.subplots(figsize=(16, max(6, 2.0 + row_height * n_res)))
     y_positions = np.arange(n_res)[::-1]
 
     for i, res in enumerate(results):
         color = 'black' if res['idx'] is None else 'steelblue'
-        lw = 2.5 if res['idx'] is None else 1.5
-        ms = 9 if res['idx'] is None else 7
+        lw = 3.0 if res['idx'] is None else 2.0
+        ms = 8 if res['idx'] is None else 6
         y_pos = y_positions[i]
 
         ax.plot(res['indirect'], y_pos, 'o', color=color, markersize=ms, zorder=5)
         ax.hlines(y_pos, res['ci_lo'], res['ci_hi'], color=color, linewidth=lw, zorder=4)
         p_str = f"p={res['p']:.3f}" if res['p'] >= 0.001 else f"p<0.001"
-        ax.annotate(f"  ab={res['indirect']:.3f} [{res['ci_lo']:.3f}, {res['ci_hi']:.3f}] {p_str}",
-                    (res['ci_hi'], y_pos), fontsize=8, va='center',
-                    xytext=(5, 0), textcoords='offset points')
+        stat_text = f"  {res['indirect']:.3f} [{res['ci_lo']:.3f}, {res['ci_hi']:.3f}] {p_str}"
+        ax.annotate(stat_text,
+                    (res['ci_hi'], y_pos), fontsize=14, va='center',
+                    xytext=(8, 0), textcoords='offset points')
 
-    ax.axvline(0, color='gray', ls='--', lw=0.8, zorder=1)
-    ax.axvline(indirect_full, color='black', ls=':', lw=0.8, alpha=0.5, zorder=1)
+    ax.axvline(0, color='gray', ls='--', lw=2.5, zorder=1)
+    ax.axvline(indirect_full, color='black', ls=':', lw=1.2, alpha=0.5, zorder=1)
 
     ax.set_yticks(y_positions)
-    ax.set_yticklabels([r['label'] for r in results])
-    ax.set_xlabel(effect_label)
-    ax.set_title(
-        f'Sensitivity Analysis: {effect_name}\n{mcfg["title_str"]}',
-        fontsize=13)
+    ax.set_yticklabels([r['label'] for r in results], fontsize=14)
+    ax.set_xlabel(effect_label, fontsize=16)
+    ax.set_title(f'Sensitivity Analysis: {effect_name}', fontsize=18)
+    ax.tick_params(axis='x', labelsize=14)
     plt.tight_layout()
     outpath = os.path.join(fig_dir, 'fig_sensitivity.png')
     fig.savefig(outpath, dpi=300, bbox_inches='tight')
@@ -594,7 +923,7 @@ def fig_sensitivity(sub, mcfg, flagged_indices, fig_dir, n_boot=5000):
 # ---------------------------------------------------------------------------
 # Text summary
 # ---------------------------------------------------------------------------
-def print_summary(sub, mcfg, outlier_3sd, flagged_indices, cooks_d, threshold, sensitivity_results):
+def print_summary(sub, mcfg, outlier_3sd, flagged_indices, path_cooks, sensitivity_results):
     """Print a formatted text summary to stdout."""
     analysis = mcfg['analysis']
     print("\n" + "=" * 70)
@@ -632,22 +961,41 @@ def print_summary(sub, mcfg, outlier_3sd, flagged_indices, cooks_d, threshold, s
         else:
             print(f"    {col}: none")
 
-    # Cook's D outliers
-    print(f"\n  Cook's D Outliers (threshold = 4/N = {threshold:.4f}):")
-    print(f"  {len(flagged_indices)} observations flagged")
+    # Per-path Cook's D outliers
+    print(f"\n  Cook's D Outliers (per path):")
+    for path_label, info in path_cooks.items():
+        n_flagged = len(info['flagged'])
+        print(f"\n    {path_label}: {info['equation']}  (N={info['n']})")
+        print(f"    Threshold: 4/N = {info['threshold']:.4f}")
+        print(f"    Flagged: {n_flagged} observations")
+        if n_flagged > 0:
+            flagged_full = sorted(info['flagged'])
+            print(f"    Indices (full-sample): {flagged_full}")
+
+    # Union summary
+    print(f"\n  Union of Flagged Observations ({len(flagged_indices)} total):")
     if len(flagged_indices) > 0:
+        # Build path membership for each flagged obs
         header_cols = mcfg['var_cols']
         header_labels = [l[:10] for l in mcfg['var_labels']]
-        hdr = f"  {'Index':<8} {'Cook D':>8}"
+        hdr = f"  {'Index':<8} {'Paths':<30}"
         for lbl in header_labels:
             hdr += f" {lbl:>10}"
         hdr += f" {'Age':>6} {'Sex':>5}"
         print(hdr)
-        print(f"  {'-'*8} {'-'*8}" + f" {'-'*10}" * len(header_labels) + f" {'-'*6} {'-'*5}")
+        print(f"  {'-'*8} {'-'*30}" + f" {'-'*10}" * len(header_labels) + f" {'-'*6} {'-'*5}")
         for idx in sorted(flagged_indices):
             row = sub.iloc[idx]
             sex_label = 'F' if row['demo_gender'] == 2 else 'M'
-            line = f"  {idx:<8} {cooks_d[idx]:>8.4f}"
+            # Which paths flagged this observation?
+            paths_hit = []
+            for pname, pinfo in path_cooks.items():
+                if idx in pinfo['flagged']:
+                    # Abbreviate path name
+                    short = pname.split('(')[0].strip()
+                    paths_hit.append(short)
+            paths_str = ','.join(paths_hit)
+            line = f"  {idx:<8} {paths_str:<30}"
             for col in header_cols:
                 line += f" {row[col]:>10.1f}"
             line += f" {row['demo_age']:>6.0f} {sex_label:>5}"
@@ -721,20 +1069,21 @@ Examples:
     print("\nFigure 1: Univariate distributions...")
     outlier_3sd = fig_univariate(sub, mcfg, fig_dir)
 
-    # Figure 2: Bivariate scatter plots
-    print("\nFigure 2: Bivariate scatter plots...")
-    fig_bivariate(sub, mcfg, fig_dir)
+    # Figure 2 depends on path Cook's D, so compute that first
+    # Figure 3: Cook's Distance (per-path, union flagging)
+    print("\nFigure 3: Cook's Distance (all regression paths)...")
+    flagged_indices, path_cooks = fig_cooks_distance(sub, mcfg, fig_dir)
 
-    # Figure 3: Cook's Distance
-    print("\nFigure 3: Cook's Distance (b-path regression)...")
-    flagged_indices, cooks_d, threshold = fig_cooks_distance(sub, mcfg, fig_dir)
+    # Figure 2: Bivariate scatter plots per path
+    print("\nFigure 2: Bivariate scatter plots (per path)...")
+    fig_bivariate(sub, mcfg, path_cooks, fig_dir)
 
     # Figure 4: Sensitivity analysis
-    print(f"\nFigure 4: Sensitivity analysis ({len(flagged_indices)} outliers to test)...")
+    print(f"\nFigure 4: Sensitivity analysis ({len(flagged_indices)} union-flagged outliers to test)...")
     sensitivity_results = fig_sensitivity(sub, mcfg, flagged_indices, fig_dir, n_boot=args.n_boot)
 
     # Text summary
-    print_summary(sub, mcfg, outlier_3sd, flagged_indices, cooks_d, threshold, sensitivity_results)
+    print_summary(sub, mcfg, outlier_3sd, flagged_indices, path_cooks, sensitivity_results)
 
 
 if __name__ == '__main__':

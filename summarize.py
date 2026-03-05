@@ -3,12 +3,17 @@
 Combine per-model result CSVs, apply FDR correction, and generate Word summary table.
 
 Usage:
-  python summarize.py                        # all analysis types
+  python summarize.py                        # all analysis types, all pain measures
   python summarize.py --analysis twopart     # just one analysis type
+  python summarize.py --pain womac           # WOMAC Pain only (FDR on 8/40/5 models)
+  python summarize.py --pain gcps            # GCPS only (FDR on 16/80/10 models)
 
 Reads from: results/parts/{analysis}_*.csv
 Writes to:  results/{analysis}_mediation_results.csv
             documents/summary_results_table.docx
+
+When --pain is specified, rows are filtered BEFORE FDR correction, outputs go to
+results/{pain}/ and documents/{pain}/ subdirectories.
 
 Must be run AFTER all models have completed (via SLURM array jobs or serial mode).
 """
@@ -25,22 +30,63 @@ import pandas as pd
 # Import shared functions from run_analyses.py (same directory)
 from run_analyses import bh_fdr, SCALE_INFO, MCID_THRESHOLD, compute_vpct, compute_mcid
 
+# Pain measure filter sets
+PAIN_FILTERS = {
+    'all':   ['WOMAC Pain', 'GCPS Intensity', 'GCPS Disability'],
+    'womac': ['WOMAC Pain'],
+    'gcps':  ['GCPS Intensity', 'GCPS Disability'],
+}
 
-def combine_parts(partsdir, analysis):
+# Column that holds the pain measure name, per analysis type
+PAIN_COL = {
+    'twopart': 'Pain_M',
+    'serial':  'Pain_M1',
+    'standard': 'Pain_X',
+}
+
+
+def filter_by_pain(rdf, analysis, pain_set):
+    """Filter DataFrame to keep only rows matching the specified pain measures."""
+    col = PAIN_COL[analysis]
+    mask = rdf[col].isin(pain_set)
+    filtered = rdf[mask].copy().reset_index(drop=True)
+    n_before, n_after = len(rdf), len(filtered)
+    print(f"  Pain filter ({', '.join(pain_set)}): {n_before} -> {n_after} rows")
+    return filtered
+
+
+def combine_parts(partsdir, analysis, resultsdir=None):
     """Glob and concatenate all per-model CSV files for an analysis type.
+
+    Falls back to reading the existing combined CSV from resultsdir if no
+    parts files are found (e.g. after --clean).
 
     Returns a DataFrame with all rows, or None if no files found.
     """
     pattern = os.path.join(partsdir, f'{analysis}_*.csv')
     files = sorted(glob.glob(pattern))
-    if not files:
-        print(f"  No files found matching {pattern}")
-        return None
+    if files:
+        dfs = [pd.read_csv(f) for f in files]
+        combined = pd.concat(dfs, ignore_index=True)
+        print(f"  {analysis}: combined {len(files)} part files, {len(combined)} rows")
+        return combined
 
-    dfs = [pd.read_csv(f) for f in files]
-    combined = pd.concat(dfs, ignore_index=True)
-    print(f"  {analysis}: combined {len(files)} files, {len(combined)} rows")
-    return combined
+    # Fallback: read existing combined CSV (useful for re-filtering with --pain)
+    if resultsdir is not None:
+        # Map analysis names to CSV filenames
+        csv_names = {
+            'twopart': 'twopart_mediation_results.csv',
+            'standard': 'standard_mediation_results.csv',
+            'serial': 'serial_mediation_results.csv',
+        }
+        combined_path = os.path.join(resultsdir, csv_names[analysis])
+        if os.path.exists(combined_path):
+            combined = pd.read_csv(combined_path)
+            print(f"  {analysis}: read existing combined CSV ({len(combined)} rows)")
+            return combined
+
+    print(f"  No files found matching {pattern}")
+    return None
 
 
 def apply_fdr_twopart(rdf):
@@ -111,7 +157,7 @@ def report_serial(rdf):
     print(f"  Of those, {n_mcid}/{n_reported} exceed MCID (>= 5 cm/s)")
 
 
-def generate_summary_table(outdir, docdir):
+def generate_summary_table(outdir, docdir, pain_filter='all'):
     """Generate a Word table summarizing FDR-significant results from all analyses.
 
     Reads the combined CSV outputs from results/ (post-FDR), filters to significant
@@ -390,8 +436,8 @@ def generate_summary_table(outdir, docdir):
                 p.paragraph_format.space_before = Pt(1)
                 p.paragraph_format.space_after = Pt(1)
 
-    p = doc.add_paragraph()
-    r = p.add_run(
+    # Build version-aware table note
+    note_parts = [
         'Note. Indirect Effect = unstandardized indirect effect in original units '
         '(cm/s gait velocity per 1 unit of predictor). '
         'CI = 95% bias-corrected and accelerated bootstrap confidence interval. '
@@ -404,14 +450,28 @@ def generate_summary_table(outdir, docdir):
         'Rows shaded in red indicate effects that did not reach the MCID. '
         'Pain paths modeled with two-part (logistic + OLS) approach for zero-inflation. '
         'FDR = false discovery rate correction applied within each path family. '
-        'All cognitive mediators = Trail Making Test A (processing speed), '
-        'except one GCPS Disability \u00d7 Stroop Color-Word combination. '
-        'Covariates: age and sex in all models. N varies due to pairwise complete cases.'
-    )
+    ]
+    if pain_filter == 'womac':
+        note_parts.append(
+            'All cognitive mediators = Trail Making Test A (processing speed). ')
+    elif pain_filter == 'gcps':
+        note_parts.append(
+            'All cognitive mediators = Trail Making Test A (processing speed), '
+            'except one GCPS Disability \u00d7 Stroop Color-Word combination. ')
+    else:
+        note_parts.append(
+            'All cognitive mediators = Trail Making Test A (processing speed), '
+            'except one GCPS Disability \u00d7 Stroop Color-Word combination. ')
+    note_parts.append(
+        'Covariates: age and sex in all models. N varies due to pairwise complete cases.')
+
+    p = doc.add_paragraph()
+    r = p.add_run(''.join(note_parts))
     r.font.size = Pt(8)
     r.italic = True
 
-    outpath = os.path.join(docdir, 'summary_results_table.docx')
+    table_name = 'Table 1.docx' if pain_filter != 'all' else 'summary_results_table.docx'
+    outpath = os.path.join(docdir, table_name)
     doc.save(outpath)
     print(f"  Sleep \u2192 Pain \u2192 Gait: {len(rows_spg)} FDR-significant")
     print(f"  Sleep \u2192 Pain \u2192 Cog \u2192 Gait: {len(rows_serial)} FDR-significant")
@@ -430,17 +490,37 @@ saves combined CSVs to results/, and generates documents/summary_results_table.d
     parser.add_argument('--analysis', default='all',
                         choices=['all', 'twopart', 'standard', 'serial'],
                         help='Which analysis to summarize (default: all)')
+    parser.add_argument('--pain', default='all',
+                        choices=['all', 'womac', 'gcps'],
+                        help='Pain measures to include (default: all). '
+                             'Filters rows BEFORE FDR correction.')
     parser.add_argument('--clean', action='store_true',
                         help='Remove SLURM debris (results/parts/ and logs/) after summarizing')
 
     args = parser.parse_args()
 
+    pain_set = PAIN_FILTERS[args.pain]
+
     script_dir = os.path.dirname(os.path.abspath(__file__))
     partsdir = os.path.join(script_dir, 'results', 'parts')
-    outdir = os.path.join(script_dir, 'results')
-    docdir = os.path.join(script_dir, 'documents')
+
+    # When --pain is specified, outputs go to a subdirectory
+    if args.pain == 'all':
+        outdir = os.path.join(script_dir, 'results')
+        docdir = os.path.join(script_dir, 'documents')
+    else:
+        outdir = os.path.join(script_dir, 'results', args.pain)
+        docdir = os.path.join(script_dir, 'documents', args.pain)
+
     os.makedirs(outdir, exist_ok=True)
     os.makedirs(docdir, exist_ok=True)
+
+    # Always look for combined CSVs in the main results dir (not pain subdir)
+    main_resultsdir = os.path.join(script_dir, 'results')
+
+    if args.pain != 'all':
+        print(f"\n*** Pain filter: {args.pain} ({', '.join(pain_set)}) ***")
+        print(f"*** Output: {outdir}/ and {docdir}/ ***")
 
     analyses = ['twopart', 'standard', 'serial'] if args.analysis == 'all' else [args.analysis]
 
@@ -449,9 +529,16 @@ saves combined CSVs to results/, and generates documents/summary_results_table.d
         print(f"Summarizing: {analysis}")
         print(f"{'='*70}")
 
-        rdf = combine_parts(partsdir, analysis)
+        rdf = combine_parts(partsdir, analysis, resultsdir=main_resultsdir)
         if rdf is None:
             continue
+
+        # Filter by pain measure BEFORE FDR correction
+        if args.pain != 'all':
+            rdf = filter_by_pain(rdf, analysis, pain_set)
+            if len(rdf) == 0:
+                print(f"  No rows remaining after pain filter. Skipping.")
+                continue
 
         if analysis == 'twopart':
             rdf = apply_fdr_twopart(rdf)
@@ -468,7 +555,7 @@ saves combined CSVs to results/, and generates documents/summary_results_table.d
         print(f"  Saved: {outpath}")
 
     # Generate Word summary table from all available combined CSVs
-    generate_summary_table(outdir, docdir)
+    generate_summary_table(outdir, docdir, pain_filter=args.pain)
 
     # Clean SLURM debris if requested
     if args.clean:
