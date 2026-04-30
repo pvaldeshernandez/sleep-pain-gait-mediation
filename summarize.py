@@ -388,7 +388,7 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
         r.italic = True
 
     # ---------------------------------------------------------------
-    # Table 1a \u2014 Sleep -> Pain -> Gait
+    # Table 1 \u2014 Sleep -> Pain -> Gait
     # Columns: Sleep | Pain | N | Indirect | 95% CI | V% | p (FDR) | Interpretation | MCID
     # ---------------------------------------------------------------
     rows_spg.sort(key=lambda r: (_si(r['Sleep_X']), _pi(r['Pain_M'])))
@@ -407,12 +407,12 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
     col_widths_a = [Inches(1.1), Inches(1.0), Inches(0.4), Inches(0.85),
                     Inches(1.2), Inches(0.55), Inches(0.6), Inches(2.7),
                     Inches(0.5)]
-    title_a = (f'Table 1a. Sleep \u2192 Pain \u2192 Gait \u2014 Significant Indirect Effects '
+    title_a = (f'Table 1. Sleep \u2192 Pain \u2192 Gait \u2014 Significant Indirect Effects '
                f'After FDR Correction ({len(rows_spg)} significant)')
     note_a = NOTE_BASE  # no cog-specific addendum (no cognition in this analysis)
 
     # ---------------------------------------------------------------
-    # Table 1b \u2014 Sleep -> Pain -> Cognition -> Gait (serial ind2)
+    # Table 2 \u2014 Sleep -> Pain -> Cognition -> Gait (serial ind2)
     # Columns: Sleep | Pain | Cognition | N | Indirect | 95% CI | V% | p (FDR) | Interpretation | MCID
     # ---------------------------------------------------------------
     rows_serial.sort(key=lambda r: (_si(r['Sleep_X']), _pi(r['Pain_M1'])))
@@ -431,7 +431,7 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
     col_widths_b = [Inches(1.1), Inches(0.9), Inches(0.85), Inches(0.4),
                     Inches(0.85), Inches(1.15), Inches(0.55), Inches(0.6),
                     Inches(2.5), Inches(0.5)]
-    title_b = (f'Table 1b. Sleep \u2192 Pain \u2192 Cognition \u2192 Gait \u2014 '
+    title_b = (f'Table 2. Sleep \u2192 Pain \u2192 Cognition \u2192 Gait \u2014 '
                f'Significant Serial Indirect Effects After FDR Correction '
                f'({len(rows_serial)} significant)')
     if pain_filter == 'womac':
@@ -441,7 +441,7 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
         note_b = NOTE_BASE
 
     # ---------------------------------------------------------------
-    # Table 1c \u2014 Pain -> Cognition -> Gait
+    # Table 3 \u2014 Pain -> Cognition -> Gait
     # Columns: Pain | Cognition | N | Indirect | 95% CI | V% | p (FDR) | Interpretation | MCID
     # ---------------------------------------------------------------
     rows_pcg.sort(key=lambda r: _pi(r['Pain_X']))
@@ -460,7 +460,7 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
     col_widths_c = [Inches(1.0), Inches(1.0), Inches(0.4), Inches(0.85),
                     Inches(1.2), Inches(0.55), Inches(0.6), Inches(2.7),
                     Inches(0.5)]
-    title_c = (f'Table 1c. Pain \u2192 Cognition \u2192 Gait \u2014 Significant Indirect '
+    title_c = (f'Table 3. Pain \u2192 Cognition \u2192 Gait \u2014 Significant Indirect '
                f'Effects After FDR Correction ({len(rows_pcg)} significant)')
     note_c = NOTE_BASE
 
@@ -471,24 +471,24 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
     # subdirectory, so no filename suffix is needed.
     suffix = ''
     table_specs = [
-        ('1a', 'Sleep \u2192 Pain \u2192 Gait', rows_spg,
+        ('1', 'Sleep \u2192 Pain \u2192 Gait', rows_spg,
          title_a, headers_a, data_a, col_widths_a, note_a),
-        ('1b', 'Sleep \u2192 Pain \u2192 Cog \u2192 Gait', rows_serial,
+        ('2', 'Sleep \u2192 Pain \u2192 Cog \u2192 Gait', rows_serial,
          title_b, headers_b, data_b, col_widths_b, note_b),
-        ('1c', 'Pain \u2192 Cog \u2192 Gait', rows_pcg,
+        ('3', 'Pain \u2192 Cog \u2192 Gait', rows_pcg,
          title_c, headers_c, data_c, col_widths_c, note_c),
     ]
 
-    for letter, label, rows_in, title, headers, data, col_widths, note in table_specs:
+    for number, label, rows_in, title, headers, data, col_widths, note in table_specs:
         n_sig = len(rows_in)
         if n_sig == 0:
-            print(f"  Table {letter} ({label}): 0 FDR-significant \u2014 skipped")
+            print(f"  Table {number} ({label}): 0 FDR-significant \u2014 skipped")
             continue
         d = make_doc()
         write_table(d, title, headers, data, col_widths, note)
-        outpath = os.path.join(docdir, f'Table {letter}{suffix}.docx')
+        outpath = os.path.join(docdir, f'Table {number}{suffix}.docx')
         d.save(outpath)
-        print(f"  Table {letter} ({label}): {n_sig} FDR-significant -> {outpath}")
+        print(f"  Table {number} ({label}): {n_sig} FDR-significant -> {outpath}")
 
 
 def main():
