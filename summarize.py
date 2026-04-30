@@ -316,23 +316,27 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
         '(\u2265 5 cm/s; Perera et al., 2006). '
     )
     SHADING_NOTE = 'Rows shaded in red indicate effects that did not reach the MCID. '
+    TWOPART_NOTE = 'Pain paths modeled with two-part (logistic + OLS) approach for zero-inflation. '
     NOTE_BASE_POST = (
-        'Pain paths modeled with two-part (logistic + OLS) approach for zero-inflation. '
         'FDR = false discovery rate correction applied within each path family. '
         'Covariates: age and sex in all models; education added only on paths where '
         'cognition is the dependent variable. N varies due to pairwise complete cases.'
     )
 
-    def build_note(data, extra_addendum=''):
+    def build_note(data, has_twopart, extra_addendum=''):
         """Build the per-table footnote.
 
         Includes the "Rows shaded in red ..." sentence only if at least one row
         in `data` has MCID = 'No' (i.e., shading actually appears in the table).
+        Includes the two-part-model sentence only if `has_twopart` is True
+        (i.e., pain is a mediator in this analysis, not a predictor).
         """
         any_no = any(str(row[-1]) == 'No' for row in data)
         parts = [NOTE_BASE_PRE]
         if any_no:
             parts.append(SHADING_NOTE)
+        if has_twopart:
+            parts.append(TWOPART_NOTE)
         parts.append(NOTE_BASE_POST)
         if extra_addendum:
             parts.append(' ' + extra_addendum)
@@ -427,7 +431,7 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
                     Inches(0.5)]
     title_a = (f'Table 1. Sleep \u2192 Pain \u2192 Gait \u2014 Significant Indirect Effects '
                f'After FDR Correction ({len(rows_spg)} significant)')
-    note_a = build_note(data_a)  # no cog-specific addendum (no cognition in this analysis)
+    note_a = build_note(data_a, has_twopart=True)  # pain is mediator → two-part used
 
     # ---------------------------------------------------------------
     # Table 2 \u2014 Sleep -> Pain -> Cognition -> Gait (serial ind2)
@@ -457,7 +461,7 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
                       'Trail Making Test A (processing speed).')
     else:
         addendum_b = ''
-    note_b = build_note(data_b, extra_addendum=addendum_b)
+    note_b = build_note(data_b, has_twopart=True, extra_addendum=addendum_b)
 
     # ---------------------------------------------------------------
     # Table 3 \u2014 Pain -> Cognition -> Gait
@@ -481,7 +485,7 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
                     Inches(0.5)]
     title_c = (f'Table 3. Pain \u2192 Cognition \u2192 Gait \u2014 Significant Indirect '
                f'Effects After FDR Correction ({len(rows_pcg)} significant)')
-    note_c = build_note(data_c)
+    note_c = build_note(data_c, has_twopart=False)  # pain is predictor → standard OLS only
 
     # ---------------------------------------------------------------
     # Save the three tables (only if they have data)
