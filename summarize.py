@@ -302,8 +302,9 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
     def _pi(name):
         return pain_order.index(name) if name in pain_order else 99
 
-    # Shared note text (everything except the table-specific cog-mediator detail)
-    NOTE_BASE = (
+    # Shared note text. The "rows shaded in red" sentence is added per-table
+    # only when at least one MCID=No row appears in that table's data.
+    NOTE_BASE_PRE = (
         'Note. Indirect Effect = unstandardized indirect effect in original units '
         '(cm/s gait velocity per 1 unit of predictor). '
         'CI = 95% bias-corrected and accelerated bootstrap confidence interval. '
@@ -313,12 +314,29 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
         'in the predictor (10% of scale range; 1-pt = 33% for 0\u20133 PSQI components). '
         'MCID = meets minimal clinically important difference threshold '
         '(\u2265 5 cm/s; Perera et al., 2006). '
-        'Rows shaded in red indicate effects that did not reach the MCID. '
+    )
+    SHADING_NOTE = 'Rows shaded in red indicate effects that did not reach the MCID. '
+    NOTE_BASE_POST = (
         'Pain paths modeled with two-part (logistic + OLS) approach for zero-inflation. '
         'FDR = false discovery rate correction applied within each path family. '
         'Covariates: age and sex in all models; education added only on paths where '
         'cognition is the dependent variable. N varies due to pairwise complete cases.'
     )
+
+    def build_note(data, extra_addendum=''):
+        """Build the per-table footnote.
+
+        Includes the "Rows shaded in red ..." sentence only if at least one row
+        in `data` has MCID = 'No' (i.e., shading actually appears in the table).
+        """
+        any_no = any(str(row[-1]) == 'No' for row in data)
+        parts = [NOTE_BASE_PRE]
+        if any_no:
+            parts.append(SHADING_NOTE)
+        parts.append(NOTE_BASE_POST)
+        if extra_addendum:
+            parts.append(' ' + extra_addendum)
+        return ''.join(parts)
 
     def make_doc():
         """Create a fresh landscape A4 document with Calibri 10pt body."""
@@ -409,7 +427,7 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
                     Inches(0.5)]
     title_a = (f'Table 1. Sleep \u2192 Pain \u2192 Gait \u2014 Significant Indirect Effects '
                f'After FDR Correction ({len(rows_spg)} significant)')
-    note_a = NOTE_BASE  # no cog-specific addendum (no cognition in this analysis)
+    note_a = build_note(data_a)  # no cog-specific addendum (no cognition in this analysis)
 
     # ---------------------------------------------------------------
     # Table 2 \u2014 Sleep -> Pain -> Cognition -> Gait (serial ind2)
@@ -435,10 +453,11 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
                f'Significant Serial Indirect Effects After FDR Correction '
                f'({len(rows_serial)} significant)')
     if pain_filter == 'womac':
-        note_b = NOTE_BASE + (' All cognitive mediators in this table = '
-                              'Trail Making Test A (processing speed).')
+        addendum_b = ('All cognitive mediators in this table = '
+                      'Trail Making Test A (processing speed).')
     else:
-        note_b = NOTE_BASE
+        addendum_b = ''
+    note_b = build_note(data_b, extra_addendum=addendum_b)
 
     # ---------------------------------------------------------------
     # Table 3 \u2014 Pain -> Cognition -> Gait
@@ -462,7 +481,7 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
                     Inches(0.5)]
     title_c = (f'Table 3. Pain \u2192 Cognition \u2192 Gait \u2014 Significant Indirect '
                f'Effects After FDR Correction ({len(rows_pcg)} significant)')
-    note_c = NOTE_BASE
+    note_c = build_note(data_c)
 
     # ---------------------------------------------------------------
     # Save the three tables (only if they have data)
