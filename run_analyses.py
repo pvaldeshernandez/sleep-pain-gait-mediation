@@ -17,13 +17,13 @@ Usage:
 
 Paper analyses:
   1. twopart   — Two-part mediation: Sleep → Pain → Gait (24 models, indices 0-23)
-  2. standard  — Standard mediation: Pain → Cognition → Gait (15 models, indices 0-14)
-  3. serial    — Serial mediation: Sleep → Pain → Cognition → Gait (120 models, indices 0-119)
+  2. standard  — Standard mediation: Pain → Cognition → Gait (12 models, indices 0-11)
+  3. serial    — Serial mediation: Sleep → Pain → Cognition → Gait (96 models, indices 0-95)
 
 Model index mapping (deterministic, inner-variable-first ordering):
-  twopart:  index = sleep_i * 3 + pain_j       (8 sleep × 3 pain = 24)
-  standard: index = pain_i * 5 + cog_j          (3 pain × 5 cog = 15)
-  serial:   index = sleep_i * 15 + pain_j * 5 + cog_k  (8 × 3 × 5 = 120)
+  twopart:  index = sleep_i * 3 + pain_j                 (8 sleep × 3 pain = 24)
+  standard: index = pain_i * 4 + cog_j                   (3 pain × 4 cog  = 12)
+  serial:   index = sleep_i * 12 + pain_j * 4 + cog_k    (8 × 3 × 4 = 96)
 
 Output:
   With --model:    results/parts/{analysis}_{model:03d}.csv  (one row)
@@ -72,6 +72,7 @@ COLUMN_CONFIG = {
     'gait_velocity': 'gait_velocity',       # outcome (Y) — preferred gait speed in cm/s
     'age': 'demo_age',                       # covariate in all models
     'sex': 'demo_gender',                    # covariate in all models (0/1 coding)
+    'education': 'demo_education',           # ordinal 1-6, covariate ONLY on paths where cognition is the DV
     'sleep_vars': {                          # predictors (X) in mediation models
         'PSQI Total': 'psqi_total',                           # 0-21, global PSQI score
         'C1: Sleep Quality': 'psqi_C1_sleep_quality',         # 0-3 component scores
@@ -92,11 +93,8 @@ COLUMN_CONFIG = {
         'Trail B': 'bp_trail_b',             # seconds (lower = better executive function)
         'Stroop Color-Word': 'bp_stroop_colorword_items',  # items (higher = better)
         'Stroop Interference': 'stroop_interference',      # derived: color - colorword
-        'Ruff Total Unique': 'ruff_total_unique',          # derived: sum of 5 trials
     },
-    'cog_raw_cols': ['bp_stroop_color_items', 'bp_stroop_colorword_items',  # needed to derive Stroop Interference
-                     'bp_ruff_unique1', 'bp_ruff_unique2', 'bp_ruff_unique3',
-                     'bp_ruff_unique4', 'bp_ruff_unique5'],               # needed to derive Ruff Total Unique
+    'cog_raw_cols': ['bp_stroop_color_items', 'bp_stroop_colorword_items'],  # needed to derive Stroop Interference
     'sentinel_values': [-88, -99],           # coded as missing in original REDCap export
 }
 
@@ -187,21 +185,11 @@ def load_and_prepare(data_path):
     if 'bp_stroop_color_items' in df.columns and 'bp_stroop_colorword_items' in df.columns:
         df['stroop_interference'] = df['bp_stroop_color_items'] - df['bp_stroop_colorword_items']
 
-    # --- Derive Ruff 2&7 Total Unique Designs ---
-    # The Ruff Figural Fluency Test has 5 one-minute trials where participants draw
-    # unique designs connecting dots. Total unique designs across all 5 trials
-    # measures non-verbal fluency/generativity. min_count=5 ensures we only compute
-    # the sum when ALL 5 trials are present (otherwise NaN)
-    ruff_cols = ['bp_ruff_unique1', 'bp_ruff_unique2', 'bp_ruff_unique3',
-                 'bp_ruff_unique4', 'bp_ruff_unique5']
-    if all(c in df.columns for c in ruff_cols):
-        df['ruff_total_unique'] = df[ruff_cols].sum(axis=1, min_count=5)
-
     # --- Clean sentinel values across all analysis columns ---
     # Build the list of every column used in any analysis (outcome, covariates,
     # predictors, mediators, and raw cognitive columns needed to derive composites)
     cfg = COLUMN_CONFIG
-    all_cols = ([cfg['gait_velocity'], cfg['age'], cfg['sex']] +
+    all_cols = ([cfg['gait_velocity'], cfg['age'], cfg['sex'], cfg['education']] +
                 list(cfg['sleep_vars'].values()) +
                 list(cfg['pain_vars'].values()) +
                 list(cfg['cog_vars'].values()) +
@@ -692,24 +680,28 @@ def run_twopart_mediation(df, partsdir, n_boot, seed, model_index=None):
 #   b-path: Y ~ 1 + X + M + Age + Sex    → b1 = effect of M on Y, c' = direct effect
 #   Indirect effect = a1 * b1
 #
-# 3 pain × 5 cognition = 15 models. FDR across all 15.
+# 3 pain × 4 cognition = 12 models. FDR across all 12.
 
-def standard_mediation(x, m, y, cov):
+def standard_mediation(x, m, y, cov_m, cov_y):
     """Standard OLS mediation: indirect = a1 * b1.
 
-    a-path: M ~ 1 + X + covariates   (a1 = X coefficient)
-    b-path: Y ~ 1 + X + M + covariates  (b1 = M coefficient, c' = X coefficient)
+    a-path: M ~ 1 + X + cov_m         (a1 = X coefficient; M = cognition here,
+                                       so cov_m includes education)
+    b-path: Y ~ 1 + X + M + cov_y     (b1 = M coefficient, c' = X coefficient;
+                                       Y = gait, so cov_y is age + sex only —
+                                       education is NOT a covariate when the DV
+                                       is gait, even if cognition appears as a predictor)
     """
     n = len(x)
     ones = np.ones(n)
 
-    # a-path: effect of X on mediator M
-    Xa = np.column_stack([ones, x, cov])
+    # a-path: effect of X on mediator M (cognition as DV → education adjusted)
+    Xa = np.column_stack([ones, x, cov_m])
     beta_a = ols_beta(Xa, m)
     a1 = beta_a[1]
 
-    # b-path: effect of M on Y, controlling for X
-    Xb = np.column_stack([ones, x, m, cov])
+    # b-path: effect of M on Y, controlling for X (gait as DV → no education)
+    Xb = np.column_stack([ones, x, m, cov_y])
     beta_b = ols_beta(Xb, y)
     c_prime = beta_b[1]  # direct effect of X on Y
     b1 = beta_b[2]       # effect of M on Y
@@ -718,25 +710,27 @@ def standard_mediation(x, m, y, cov):
     return a1, b1, c_prime, indirect
 
 
-def _run_standard_mediation_model(x_col, m_col, y_col, cov_cols, df, n_boot, n_alpha):
+def _run_standard_mediation_model(x_col, m_col, y_col, cov_m_cols, cov_y_cols, df, n_boot, n_alpha):
     """Run a single standard OLS mediation model with BCa bootstrap inference.
 
-    This is a reusable helper called by both Analysis 2 (Pain → Cog → Gait)
-    and Analysis 6 (Sleep → Cog → Gait). The only difference is which variables
-    serve as X and M.
+    Path-specific covariates:
+      - cov_m_cols (a-path, M is the DV): age + sex + education
+      - cov_y_cols (b-path, Y = gait is the DV): age + sex
 
-    Steps:
-      1. Select pairwise complete cases for this model's variables
-      2. Compute the observed indirect effect: a1 * b1
-      3. Jackknife (N leave-one-out iterations) for BCa acceleration factor
-      4. Bootstrap (n_boot resamples) for the sampling distribution
-      5. Compute BCa CI and p-value
+    Education is added ONLY where cognition is the DV (the a-path). Even though
+    cognition is a predictor in the b-path, education is not added there because
+    the DV (gait) does not require an education adjustment.
+
+    The complete-cases sample is built from the union of cov_m_cols and cov_y_cols,
+    so subjects missing education are excluded from the entire model (both paths
+    must be fit on the same N for the bootstrap to be valid).
 
     Parameters:
         x_col: str, column name for the predictor (X)
-        m_col: str, column name for the mediator (M)
-        y_col: str, column name for the outcome (Y)
-        cov_cols: list of str, column names for covariates (age, sex)
+        m_col: str, column name for the mediator (M = cognition)
+        y_col: str, column name for the outcome (Y = gait)
+        cov_m_cols: list of str, covariate columns for the a-path (age, sex, education)
+        cov_y_cols: list of str, covariate columns for the b-path (age, sex)
         df: pd.DataFrame, the full dataset
         n_boot: int, number of bootstrap resamples
         n_alpha: int, grid resolution for BCa p-value
@@ -744,8 +738,10 @@ def _run_standard_mediation_model(x_col, m_col, y_col, cov_cols, df, n_boot, n_a
     Returns:
         dict with N, a1, b1, c_prime, indirect, ci_lo, ci_hi, p — or None if N < 30
     """
-    # Pairwise complete cases: keep only rows with no missing values
-    cols = list(set([x_col, m_col, y_col] + cov_cols))
+    # Pairwise complete cases: keep only rows with no missing values across
+    # the union of all variables used by either path.
+    cov_union = list(set(cov_m_cols) | set(cov_y_cols))
+    cols = list(set([x_col, m_col, y_col] + cov_union))
     sub = df[cols].dropna()
     n = len(sub)
     if n < 30:
@@ -754,10 +750,11 @@ def _run_standard_mediation_model(x_col, m_col, y_col, cov_cols, df, n_boot, n_a
     x = sub[x_col].values.astype(float)
     m = sub[m_col].values.astype(float)
     y = sub[y_col].values.astype(float)
-    cov = sub[cov_cols].values.astype(float)
+    cov_m = sub[cov_m_cols].values.astype(float)
+    cov_y = sub[cov_y_cols].values.astype(float)
 
     # Observed indirect effect from the full (complete-cases) sample
-    orig = standard_mediation(x, m, y, cov)
+    orig = standard_mediation(x, m, y, cov_m, cov_y)
     a1, b1, c_prime, indirect = orig
 
     # Jackknife: leave each observation out once, re-estimate indirect effect.
@@ -765,7 +762,7 @@ def _run_standard_mediation_model(x_col, m_col, y_col, cov_cols, df, n_boot, n_a
     jack_ind = np.zeros(n)
     for i in tqdm(range(n), desc='    Jackknife', leave=False):
         idx = np.concatenate([np.arange(0, i), np.arange(i + 1, n)])
-        res_j = standard_mediation(x[idx], m[idx], y[idx], cov[idx])
+        res_j = standard_mediation(x[idx], m[idx], y[idx], cov_m[idx], cov_y[idx])
         jack_ind[i] = res_j[3]  # element 3 = indirect effect
 
     # Bootstrap: resample with replacement n_boot times.
@@ -773,7 +770,7 @@ def _run_standard_mediation_model(x_col, m_col, y_col, cov_cols, df, n_boot, n_a
     boot_ind = np.zeros(n_boot)
     for i in tqdm(range(n_boot), desc='    Bootstrap', leave=False):
         idx = np.random.randint(0, n, size=n)
-        res_i = standard_mediation(x[idx], m[idx], y[idx], cov[idx])
+        res_i = standard_mediation(x[idx], m[idx], y[idx], cov_m[idx], cov_y[idx])
         boot_ind[i] = res_i[3]
 
     # BCa inference on the indirect effect
@@ -789,20 +786,22 @@ def _run_standard_mediation_model(x_col, m_col, y_col, cov_cols, df, n_boot, n_a
 def _run_single_standard_model(model_index, df, n_boot, seed, partsdir):
     """Run a single standard mediation model and save to parts directory.
 
-    Model index mapping: index = pain_i * 5 + cog_j
-    (3 pain × 5 cog = 15 models, indices 0-14)
+    Model index mapping: index = pain_i * n_cog + cog_j
+    (3 pain × n_cog = 3*len(cog_vars) models)
     """
     cfg = COLUMN_CONFIG
     y_col = cfg['gait_velocity']
-    cov_cols = [cfg['age'], cfg['sex']]
+    cov_y_cols = [cfg['age'], cfg['sex']]                            # b-path: gait DV → no education
+    cov_m_cols = [cfg['age'], cfg['sex'], cfg['education']]          # a-path: cognition DV → add education
     pain_vars = list(cfg['pain_vars'].items())
     cog_vars = list(cfg['cog_vars'].items())
+    n_cog = len(cog_vars)
     n_alpha = 1000000
 
-    pain_i = model_index // 5
-    cog_j = model_index % 5
-    if pain_i >= len(pain_vars) or cog_j >= len(cog_vars):
-        print(f"  ERROR: model index {model_index} out of range (max {len(pain_vars)*len(cog_vars)-1})")
+    pain_i = model_index // n_cog
+    cog_j = model_index % n_cog
+    if pain_i >= len(pain_vars) or cog_j >= n_cog:
+        print(f"  ERROR: model index {model_index} out of range (max {len(pain_vars)*n_cog-1})")
         return
 
     np.random.seed(seed)
@@ -812,7 +811,7 @@ def _run_single_standard_model(model_index, df, n_boot, seed, partsdir):
     print(f'  [{model_index:03d}] {x_label} -> {m_label} ...', flush=True)
 
     res = _run_standard_mediation_model(
-        x_col_name, m_col_name, y_col, cov_cols, df, n_boot, n_alpha)
+        x_col_name, m_col_name, y_col, cov_m_cols, cov_y_cols, df, n_boot, n_alpha)
     if not res:
         print(f"  Skipped: N < 30")
         return
@@ -829,9 +828,9 @@ def _run_single_standard_model(model_index, df, n_boot, seed, partsdir):
 
 
 def run_standard_mediation(df, partsdir, n_boot, seed, model_index=None):
-    """Analysis 2: Standard OLS mediation — Pain → Cognition → Gait (15 models).
+    """Analysis 2: Standard OLS mediation — Pain → Cognition → Gait (12 models).
 
-    If model_index is given, runs only that model. Otherwise runs all 15 serially.
+    If model_index is given, runs only that model. Otherwise runs all 12 serially.
     Per-model results are written to partsdir as standard_{index:03d}.csv.
     FDR correction is handled by summarize.py.
     """
@@ -872,10 +871,15 @@ def run_standard_mediation(df, partsdir, n_boot, seed, model_index=None):
 #   ind4 = d21 * b2                     (Pain → Cognition → Gait, X-free sub-path)
 #   ind5 = dEdX * d21                   (Sleep → Pain → Cognition, Y-free sub-path)
 #
-# 8 sleep × 3 pain × 5 cog = 120 models.
+# 8 sleep × 3 pain × 4 cog = 96 models.
 
-def serial_mediation(x, m1, m2, y, cov):
+def serial_mediation(x, m1, m2, y, cov_pain, cov_cog, cov_y):
     """Two-part for M1 (pain) + OLS for M2 (cognition) serial mediation.
+
+    Path-specific covariates (education added ONLY where cognition is the DV):
+      - cov_pain (a1-path, both logistic and OLS parts; M1 = pain DV): age + sex
+      - cov_cog  (d2-path, M2 = cognition is the DV):                  age + sex + education
+      - cov_y    (b-path,  Y = gait is the DV):                        age + sex
 
     Returns (g1, a1, a2, d21, b1, b2, c_prime, p_pain, e_m1_pos, dEdX,
              ind1, ind2, ind3, total_ind, ind4, ind5) or None.
@@ -883,22 +887,22 @@ def serial_mediation(x, m1, m2, y, cov):
     n = len(x)
     ones = np.ones(n)
 
-    # --- Two-part a-path for M1 (pain) ---
+    # --- Two-part a-path for M1 (pain) — pain is DV, no education ---
     m1_binary = (m1 > 0).astype(float)
     n_pos = int(m1_binary.sum())
     n_zero = n - n_pos
     if n_pos < 10 or n_zero < 3:
         return None
 
-    # Part 1: logistic P(M1>0) ~ X + cov → g1
-    X_logit = np.column_stack([ones, x, cov])
+    # Part 1: logistic P(M1>0) ~ X + cov_pain → g1
+    X_logit = np.column_stack([ones, x, cov_pain])
     gamma = logistic_coefs(X_logit, m1_binary)
     g1 = gamma[1]
     p_pain = m1_binary.mean()
 
-    # Part 2: OLS M1|M1>0 ~ X + cov → a1
+    # Part 2: OLS M1|M1>0 ~ X + cov_pain → a1
     mask = m1 > 0
-    X_lin = np.column_stack([ones[mask], x[mask], cov[mask]])
+    X_lin = np.column_stack([ones[mask], x[mask], cov_pain[mask]])
     beta_a = ols_beta(X_lin, m1[mask])
     a1 = beta_a[1]
     e_m1_pos = m1[mask].mean()
@@ -906,16 +910,16 @@ def serial_mediation(x, m1, m2, y, cov):
     # Combined marginal effect of X on E(M1)
     dEdX = g1 * e_m1_pos + p_pain * a1
 
-    # --- M2 path: M2 ~ X + M1 + cov ---
+    # --- d2 path: M2 ~ X + M1 + cov_cog (cognition is DV → education added) ---
     # a2 = direct effect of X on M2 (bypassing M1)
     # d21 = effect of M1 on M2 (pain → cognition link)
-    Xm2 = np.column_stack([ones, x, m1, cov])
+    Xm2 = np.column_stack([ones, x, m1, cov_cog])
     beta_m2 = ols_beta(Xm2, m2)
     a2 = beta_m2[1]    # X → M2
     d21 = beta_m2[2]   # M1 → M2
 
-    # --- b-path: Y ~ X + M1 + M2 + cov ---
-    Xb = np.column_stack([ones, x, m1, m2, cov])
+    # --- b-path: Y ~ X + M1 + M2 + cov_y (gait is DV, no education) ---
+    Xb = np.column_stack([ones, x, m1, m2, cov_y])
     beta_b = ols_beta(Xb, y)
     c_prime = beta_b[1]  # X → Y direct
     b1 = beta_b[2]       # M1 → Y (pain → gait, controlling for cognition)
@@ -936,14 +940,16 @@ def serial_mediation(x, m1, m2, y, cov):
 def _run_single_serial_model(model_index, df, n_boot, seed, partsdir):
     """Run a single serial mediation model and save to parts directory.
 
-    Model index mapping: index = sleep_i * 15 + pain_j * 5 + cog_k
-    (8 sleep × 3 pain × 5 cog = 120 models, indices 0-119)
+    Model index mapping: index = sleep_i * 12 + pain_j * 4 + cog_k
+    (8 sleep × 3 pain × 4 cog = 96 models, indices 0-95)
 
     Seed handling: seed = base_seed + sleep_i * 7 (matches original SLURM workers).
     """
     cfg = COLUMN_CONFIG
     y_col = cfg['gait_velocity']
-    cov_cols = [cfg['age'], cfg['sex']]
+    cov_pain_cols = [cfg['age'], cfg['sex']]                          # logistic + OLS for pain (DV = pain)
+    cov_cog_cols  = [cfg['age'], cfg['sex'], cfg['education']]        # M2 path (DV = cognition) → add education
+    cov_y_cols    = [cfg['age'], cfg['sex']]                          # b-path (DV = gait)
     sleep_vars = list(cfg['sleep_vars'].items())
     pain_vars = list(cfg['pain_vars'].items())
     cog_vars = list(cfg['cog_vars'].items())
@@ -951,7 +957,7 @@ def _run_single_serial_model(model_index, df, n_boot, seed, partsdir):
 
     n_pain = len(pain_vars)
     n_cog = len(cog_vars)
-    n_per_sleep = n_pain * n_cog  # 15
+    n_per_sleep = n_pain * n_cog
 
     sleep_i = model_index // n_per_sleep
     remainder = model_index % n_per_sleep
@@ -979,7 +985,8 @@ def _run_single_serial_model(model_index, df, n_boot, seed, partsdir):
     m2_label, m2_col_name = cog_vars[cog_k]
     print(f'  [{model_index:03d}] {x_label} -> {m1_label} -> {m2_label} ...', flush=True)
 
-    cols = list(set([x_col_name, m1_col_name, m2_col_name, y_col] + cov_cols))
+    cov_union = list(set(cov_pain_cols) | set(cov_cog_cols) | set(cov_y_cols))
+    cols = list(set([x_col_name, m1_col_name, m2_col_name, y_col] + cov_union))
     sub = df[cols].dropna()
     n = len(sub)
     if n < 30:
@@ -990,9 +997,11 @@ def _run_single_serial_model(model_index, df, n_boot, seed, partsdir):
     m1 = sub[m1_col_name].values.astype(float)
     m2 = sub[m2_col_name].values.astype(float)
     y = sub[y_col].values.astype(float)
-    cov = sub[cov_cols].values.astype(float)
+    cov_pain = sub[cov_pain_cols].values.astype(float)
+    cov_cog  = sub[cov_cog_cols].values.astype(float)
+    cov_y    = sub[cov_y_cols].values.astype(float)
 
-    orig = serial_mediation(x, m1, m2, y, cov)
+    orig = serial_mediation(x, m1, m2, y, cov_pain, cov_cog, cov_y)
     if orig is None:
         print("  Skipped: too few pain>0 or pain=0 cases")
         return
@@ -1003,7 +1012,8 @@ def _run_single_serial_model(model_index, df, n_boot, seed, partsdir):
     jack = {k: np.zeros(n) for k in ind_keys}
     for i in tqdm(range(n), desc='    Jackknife', leave=False):
         idx = np.concatenate([np.arange(0, i), np.arange(i + 1, n)])
-        res_j = serial_mediation(x[idx], m1[idx], m2[idx], y[idx], cov[idx])
+        res_j = serial_mediation(x[idx], m1[idx], m2[idx], y[idx],
+                                 cov_pain[idx], cov_cog[idx], cov_y[idx])
         if res_j is None:
             jack['ind1'][i] = ind1
             jack['ind2'][i] = ind2
@@ -1023,7 +1033,8 @@ def _run_single_serial_model(model_index, df, n_boot, seed, partsdir):
     n_failed = 0
     for i in tqdm(range(n_boot), desc='    Bootstrap', leave=False):
         idx = np.random.randint(0, n, size=n)
-        res_i = serial_mediation(x[idx], m1[idx], m2[idx], y[idx], cov[idx])
+        res_i = serial_mediation(x[idx], m1[idx], m2[idx], y[idx],
+                                 cov_pain[idx], cov_cog[idx], cov_y[idx])
         if res_i is None:
             for k in boot:
                 boot[k][i] = 0.0
@@ -1076,9 +1087,9 @@ def _run_single_serial_model(model_index, df, n_boot, seed, partsdir):
 
 
 def run_serial_mediation(df, partsdir, n_boot, seed, model_index=None):
-    """Analysis 3: Serial mediation — Sleep → Pain → Cognition → Gait (120 models).
+    """Analysis 3: Serial mediation — Sleep → Pain → Cognition → Gait (96 models).
 
-    If model_index is given, runs only that model. Otherwise runs all 120 serially.
+    If model_index is given, runs only that model. Otherwise runs all 96 serially.
     Per-model results are written to partsdir as serial_{index:03d}.csv.
     FDR correction is handled by summarize.py.
 
@@ -1114,8 +1125,8 @@ def main():
         epilog="""
 Analyses:
   twopart   Two-part mediation: Sleep -> Pain -> Gait (24 models, 0-23)
-  standard  Standard mediation: Pain -> Cognition -> Gait (15 models, 0-14)
-  serial    Serial mediation: Sleep -> Pain -> Cognition -> Gait (120 models, 0-119)
+  standard  Standard mediation: Pain -> Cognition -> Gait (12 models, 0-11)
+  serial    Serial mediation: Sleep -> Pain -> Cognition -> Gait (96 models, 0-95)
 
 Use --model to run a single model index (for SLURM array jobs).
 Use summarize.py afterward to combine results, apply FDR, and generate the Word table.

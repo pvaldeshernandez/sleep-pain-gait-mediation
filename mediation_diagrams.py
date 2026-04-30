@@ -22,7 +22,7 @@ import shutil
 MEASURES = {
     "Sleep\nQuality": "PSQI Total\n+ 7 Components",
     "Pain": "WOMAC Pain,\nGCPS Int., GCPS Dis.",
-    "Cognition": "Trail A/B, Stroop CW,\nStroop Int., Ruff Unique",
+    "Cognition": "Trail A/B,\nStroop CW, Stroop Int.",
     "Gait": "Preferred gait\nvelocity (cm/s)",
 }
 

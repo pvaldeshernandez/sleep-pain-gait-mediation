@@ -75,7 +75,8 @@ def resolve_model(analysis, model_index):
     """
     cfg = COLUMN_CONFIG
     y_col = cfg['gait_velocity']
-    cov_cols = [cfg['age'], cfg['sex']]
+    cov_cols = [cfg['age'], cfg['sex']]                       # default for non-cognition DV paths
+    cov_cog_cols = [cfg['age'], cfg['sex'], cfg['education']] # used when DV is cognition (a-path / d-path)
     sleep_vars = list(cfg['sleep_vars'].items())
     pain_vars = list(cfg['pain_vars'].items())
     cog_vars = list(cfg['cog_vars'].items())
@@ -91,7 +92,9 @@ def resolve_model(analysis, model_index):
             'x_col': x_col, 'x_label': x_label,
             'm_col': m_col, 'm_label': m_label,
             'y_col': y_col, 'y_label': 'Gait Velocity (cm/s)',
-            'cov_cols': cov_cols,
+            'cov_cols': cov_cols,                # all paths (no cognition involved → no education)
+            'cov_cog_cols': None,
+            'all_cov_cols': cov_cols,
             'var_cols': [x_col, m_col, y_col],
             'var_labels': [x_label, m_label, 'Gait Velocity (cm/s)'],
             'all_cols': list(set([x_col, m_col, y_col] + cov_cols)),
@@ -106,8 +109,9 @@ def resolve_model(analysis, model_index):
         }
 
     elif analysis == 'standard':
-        pain_i = model_index // 5
-        cog_j = model_index % 5
+        n_cog = len(cog_vars)
+        pain_i = model_index // n_cog
+        cog_j = model_index % n_cog
         x_label, x_col = pain_vars[pain_i]
         m_label, m_col = cog_vars[cog_j]
         return {
@@ -116,10 +120,12 @@ def resolve_model(analysis, model_index):
             'x_col': x_col, 'x_label': x_label,
             'm_col': m_col, 'm_label': m_label,
             'y_col': y_col, 'y_label': 'Gait Velocity (cm/s)',
-            'cov_cols': cov_cols,
+            'cov_cols': cov_cols,                # b-path: gait DV \u2192 age + sex
+            'cov_cog_cols': cov_cog_cols,        # a-path: cognition DV \u2192 + education
+            'all_cov_cols': list(set(cov_cols) | set(cov_cog_cols)),
             'var_cols': [x_col, m_col, y_col],
             'var_labels': [x_label, m_label, 'Gait Velocity (cm/s)'],
-            'all_cols': list(set([x_col, m_col, y_col] + cov_cols)),
+            'all_cols': list(set([x_col, m_col, y_col]) | set(cov_cols) | set(cov_cog_cols)),
             'title_str': f'{x_label} \u2192 {m_label} \u2192 Gait Velocity',
             'pairs': [
                 (x_col, m_col, f'a-path: {x_label} vs {m_label}'),
@@ -148,10 +154,12 @@ def resolve_model(analysis, model_index):
             'm1_col': m1_col, 'm1_label': m1_label,
             'm2_col': m2_col, 'm2_label': m2_label,
             'y_col': y_col, 'y_label': 'Gait Velocity (cm/s)',
-            'cov_cols': cov_cols,
+            'cov_cols': cov_cols,                # default for pain / gait DV paths
+            'cov_cog_cols': cov_cog_cols,        # d-path (M2 = cognition DV) \u2192 + education
+            'all_cov_cols': list(set(cov_cols) | set(cov_cog_cols)),
             'var_cols': [x_col, m1_col, m2_col, y_col],
             'var_labels': [x_label, m1_label, m2_label, 'Gait Velocity (cm/s)'],
-            'all_cols': list(set([x_col, m1_col, m2_col, y_col] + cov_cols)),
+            'all_cols': list(set([x_col, m1_col, m2_col, y_col]) | set(cov_cols) | set(cov_cog_cols)),
             'title_str': f'{x_label} \u2192 {m1_label} \u2192 {m2_label} \u2192 Gait Velocity',
             'pairs': [
                 (x_col, m1_col, f'X\u2192M1: {x_label} vs {m1_label}'),
@@ -365,9 +373,11 @@ def compute_all_path_cooks(sub, mcfg):
                 'type': 'ols',
             }
 
-        # d-path OLS: M2 ~ X + M1 + Age + Sex (full N)
+        # d-path OLS: M2 ~ X + M1 + Age + Sex + Education (full N)
+        # Cognition is the DV here, so education enters as covariate.
+        cov_cog_cols = mcfg['cov_cog_cols']
         X_dpath = np.column_stack([
-            ones, sub[x_col].values, sub[m1_col].values, sub[cov_cols].values,
+            ones, sub[x_col].values, sub[m1_col].values, sub[cov_cog_cols].values,
         ])
         _, _, _, cd_d, _ = ols_with_diagnostics(X_dpath, sub[m2_col].values)
         threshold_d = 4.0 / n
@@ -375,7 +385,7 @@ def compute_all_path_cooks(sub, mcfg):
             'cooks_d': cd_d, 'n': n, 'full_indices': np.arange(n),
             'threshold': threshold_d,
             'flagged': np.where(cd_d > threshold_d)[0],
-            'equation': f'{m2_label} ~ {x_label} + {m1_label} + Age + Sex',
+            'equation': f'{m2_label} ~ {x_label} + {m1_label} + Age + Sex + Education',
             'type': 'ols',
         }
 
@@ -401,9 +411,11 @@ def compute_all_path_cooks(sub, mcfg):
         x_label = mcfg['x_label']
         m_label = mcfg['m_label']
 
-        # a-path OLS: M ~ X + Age + Sex (full N)
+        # a-path OLS: M ~ X + Age + Sex + Education (full N)
+        # Cognition is the DV here, so education enters as covariate.
+        cov_cog_cols = mcfg['cov_cog_cols']
         X_apath = np.column_stack([
-            ones, sub[x_col].values, sub[cov_cols].values,
+            ones, sub[x_col].values, sub[cov_cog_cols].values,
         ])
         _, _, _, cd_a, _ = ols_with_diagnostics(X_apath, sub[m_col].values)
         threshold_a = 4.0 / n
@@ -411,7 +423,7 @@ def compute_all_path_cooks(sub, mcfg):
             'cooks_d': cd_a, 'n': n, 'full_indices': np.arange(n),
             'threshold': threshold_a,
             'flagged': np.where(cd_a > threshold_a)[0],
-            'equation': f'{m_label} ~ {x_label} + Age + Sex',
+            'equation': f'{m_label} ~ {x_label} + Age + Sex + Education',
             'type': 'ols',
         }
 
@@ -691,7 +703,8 @@ def _compute_indirect(analysis, arrays):
 
     Parameters:
         analysis: str, one of 'twopart', 'standard', 'serial'
-        arrays: dict with numpy arrays (x, m, y, cov) or (x, m1, m2, y, cov)
+        arrays: dict with numpy arrays. Twopart uses (x, m, y, cov). Standard and
+                serial use path-specific covariate arrays — see _extract_arrays.
 
     Returns:
         float or None if model fails
@@ -705,34 +718,50 @@ def _compute_indirect(analysis, arrays):
 
     elif analysis == 'standard':
         res = standard_mediation(
-            arrays['x'], arrays['m'], arrays['y'], arrays['cov'])
+            arrays['x'], arrays['m'], arrays['y'],
+            arrays['cov_m'], arrays['cov_y'])
         return res[3]  # indirect
 
     elif analysis == 'serial':
         res = serial_mediation(
-            arrays['x'], arrays['m1'], arrays['m2'], arrays['y'], arrays['cov'])
+            arrays['x'], arrays['m1'], arrays['m2'], arrays['y'],
+            arrays['cov_pain'], arrays['cov_cog'], arrays['cov_y'])
         if res is None:
             return None
         return res[11]  # ind2 (serial path)
 
 
 def _extract_arrays(sub, mcfg):
-    """Extract numpy arrays from the dataframe based on analysis type."""
-    cov = sub[mcfg['cov_cols']].values.astype(float)
-    if mcfg['analysis'] == 'serial':
+    """Extract numpy arrays from the dataframe based on analysis type.
+
+    Path-specific covariates are extracted as separate arrays for standard
+    and serial analyses (education is added only where cognition is the DV).
+    """
+    if mcfg['analysis'] == 'twopart':
+        # No cognition anywhere → single covariate set (age + sex)
+        return {
+            'x': sub[mcfg['x_col']].values.astype(float),
+            'm': sub[mcfg['m_col']].values.astype(float),
+            'y': sub[mcfg['y_col']].values.astype(float),
+            'cov': sub[mcfg['cov_cols']].values.astype(float),
+        }
+    elif mcfg['analysis'] == 'standard':
+        return {
+            'x': sub[mcfg['x_col']].values.astype(float),
+            'm': sub[mcfg['m_col']].values.astype(float),
+            'y': sub[mcfg['y_col']].values.astype(float),
+            'cov_m': sub[mcfg['cov_cog_cols']].values.astype(float),  # a-path: cog DV → +education
+            'cov_y': sub[mcfg['cov_cols']].values.astype(float),      # b-path: gait DV → no education
+        }
+    elif mcfg['analysis'] == 'serial':
         return {
             'x': sub[mcfg['x_col']].values.astype(float),
             'm1': sub[mcfg['m1_col']].values.astype(float),
             'm2': sub[mcfg['m2_col']].values.astype(float),
             'y': sub[mcfg['y_col']].values.astype(float),
-            'cov': cov,
-        }
-    else:
-        return {
-            'x': sub[mcfg['x_col']].values.astype(float),
-            'm': sub[mcfg['m_col']].values.astype(float),
-            'y': sub[mcfg['y_col']].values.astype(float),
-            'cov': cov,
+            'cov_pain': sub[mcfg['cov_cols']].values.astype(float),     # logistic + OLS pain DV
+            'cov_cog':  sub[mcfg['cov_cog_cols']].values.astype(float), # d-path: cog DV → +education
+            'cov_y':    sub[mcfg['cov_cols']].values.astype(float),     # b-path: gait DV
         }
 
 
@@ -1024,8 +1053,8 @@ def main():
         epilog="""
 Analyses:
   twopart   Two-part mediation: Sleep -> Pain -> Gait (models 0-23)
-  standard  Standard mediation: Pain -> Cognition -> Gait (models 0-14)
-  serial    Serial mediation: Sleep -> Pain -> Cognition -> Gait (models 0-119)
+  standard  Standard mediation: Pain -> Cognition -> Gait (models 0-11)
+  serial    Serial mediation: Sleep -> Pain -> Cognition -> Gait (models 0-95)
 
 Examples:
   python outlier_diagnostics.py --analysis twopart  --model 0

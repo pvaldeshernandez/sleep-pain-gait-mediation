@@ -16,6 +16,7 @@ The script expects the following columns. Edit the `COLUMN_CONFIG` dictionary at
 |---|---|---|
 | Age | `demo_age` | Age in years |
 | Sex | `demo_gender` | Sex (0/1 coding) |
+| Education | `demo_education` | Ordinal 1–6 (1 = less than HS, 6 = doctoral/postgraduate). Used **only** on paths where cognition is the dependent variable. |
 
 ### Sleep Variables (PSQI)
 | Variable | Default Column Name | Range |
@@ -43,11 +44,9 @@ The script expects the following columns. Edit the `COLUMN_CONFIG` dictionary at
 | Trail Making B | `bp_trail_b` | Time in seconds (lower = better) |
 | Stroop Color | `bp_stroop_color_items` | Items completed (higher = better) |
 | Stroop Color-Word | `bp_stroop_colorword_items` | Items completed (higher = better) |
-| Ruff Unique 1-5 | `bp_ruff_unique1` ... `bp_ruff_unique5` | Unique designs per trial |
 
 **Derived variables** (computed automatically):
 - `stroop_interference` = Stroop Color - Stroop Color-Word
-- `ruff_total_unique` = sum of Ruff Unique 1-5
 
 ## Sentinel Values
 

@@ -293,7 +293,9 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
         'All effects are unstandardized indirect effects (original measurement units) '
         'from BCa bootstrap (10,000 resamples). Pain paths used two-part models for '
         'zero-inflation. V% = percentage of total effect accounted for by the '
-        'indirect path. Covariates: age and sex. FDR applied within each path family.'
+        'indirect path. Covariates: age and sex in all models; education added only '
+        'on paths where cognition is the dependent variable. FDR applied within each '
+        'path family.'
     )
     r.font.size = Pt(9)
     r.italic = True
@@ -463,7 +465,8 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
             'All cognitive mediators = Trail Making Test A (processing speed), '
             'except one GCPS Disability \u00d7 Stroop Color-Word combination. ')
     note_parts.append(
-        'Covariates: age and sex in all models. N varies due to pairwise complete cases.')
+        'Covariates: age and sex in all models; education added only on paths where '
+        'cognition is the dependent variable. N varies due to pairwise complete cases.')
 
     p = doc.add_paragraph()
     r = p.add_run(''.join(note_parts))
