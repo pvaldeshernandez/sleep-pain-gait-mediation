@@ -4,3 +4,7 @@ results/
 logs/
 __pycache__/
 *.pyc
+
+# SLURM stdout files (submit.sh routes logs to logs/, but sbatch drops a
+# default slurm-<job>_<task>.out at the working directory before exec runs)
+slurm-*.out

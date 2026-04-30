@@ -158,12 +158,18 @@ def report_serial(rdf):
 
 
 def generate_summary_table(outdir, docdir, pain_filter='all'):
-    """Generate a Word table summarizing FDR-significant results from all analyses.
+    """Generate three Word tables (one per analysis) summarizing FDR-significant
+    results.
 
-    Reads the combined CSV outputs from results/ (post-FDR), filters to significant
-    rows, and creates a publication-ready Word document (.docx).
+    Outputs:
+      - Table 1a — Sleep -> Pain -> Gait
+      - Table 1b — Sleep -> Pain -> Cognition -> Gait
+      - Table 1c — Pain -> Cognition -> Gait
+
+    Each table has its own header row, footnote, and (when --pain is specified)
+    is saved as 'Table 1a.docx' / 'Table 1b.docx' / 'Table 1c.docx' in docdir.
     """
-    print("\nGenerating Word summary table...")
+    print("\nGenerating Word summary tables...")
 
     try:
         import docx
@@ -263,89 +269,7 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
         print("  No FDR-significant results found. Skipping table.")
         return
 
-    # --- Build Word document ---
-    doc = docx.Document()
-
-    for section in doc.sections:
-        section.orientation = docx.enum.section.WD_ORIENT.LANDSCAPE
-        new_width, new_height = section.page_height, section.page_width
-        section.page_width = new_width
-        section.page_height = new_height
-        section.left_margin = Inches(0.5)
-        section.right_margin = Inches(0.5)
-
-    style = doc.styles['Normal']
-    style.font.name = 'Calibri'
-    style.font.size = Pt(10)
-
-    p = doc.add_paragraph()
-    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    r = p.add_run(
-        'Table. Significant Unstandardized Indirect Effects and Variance '
-        'Explained (V%) After FDR Correction'
-    )
-    r.bold = True
-    r.font.size = Pt(11)
-
-    p = doc.add_paragraph()
-    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    r = p.add_run(
-        'All effects are unstandardized indirect effects (original measurement units) '
-        'from BCa bootstrap (10,000 resamples). Pain paths used two-part models for '
-        'zero-inflation. V% = percentage of total effect accounted for by the '
-        'indirect path. Covariates: age and sex in all models; education added only '
-        'on paths where cognition is the dependent variable. FDR applied within each '
-        'path family.'
-    )
-    r.font.size = Pt(9)
-    r.italic = True
-
-    headers = ['Path', 'Sleep', 'Pain', 'Cognition', 'N',
-               'Indirect Effect', '95% CI', 'V%', 'p (FDR)',
-               'Interpretation', 'MCID']
-
-    n_rows = len(rows_spg) + len(rows_serial) + len(rows_pcg) + 3
-    table = doc.add_table(rows=1 + n_rows, cols=len(headers))
-    table.style = 'Table Grid'
-    table.alignment = WD_TABLE_ALIGNMENT.CENTER
-
-    hdr = table.rows[0]
-    for i, h in enumerate(headers):
-        cell = hdr.cells[i]
-        cell.text = ''
-        p = cell.paragraphs[0]
-        r = p.add_run(h)
-        r.bold = True
-        r.font.size = Pt(9)
-        r.font.name = 'Calibri'
-        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        shading = cell._tc.get_or_add_tcPr()
-        shd = docx.oxml.shared.OxmlElement('w:shd')
-        shd.set(qn('w:fill'), 'D9E2F3')
-        shd.set(qn('w:val'), 'clear')
-        shading.append(shd)
-
-    row_idx = 1
-
-    def add_section_header(table, row_idx, text, ncols):
-        row = table.rows[row_idx]
-        for i in range(1, ncols):
-            row.cells[0].merge(row.cells[i])
-        cell = row.cells[0]
-        cell.text = ''
-        p = cell.paragraphs[0]
-        r = p.add_run(text)
-        r.bold = True
-        r.italic = True
-        r.font.size = Pt(9)
-        r.font.name = 'Calibri'
-        shading = cell._tc.get_or_add_tcPr()
-        shd = docx.oxml.shared.OxmlElement('w:shd')
-        shd.set(qn('w:fill'), 'FFF2CC')
-        shd.set(qn('w:val'), 'clear')
-        shading.append(shd)
-        return row_idx + 1
-
+    # --- Per-table cell helpers (closures over docx imports) ---
     def add_data_row(table, row_idx, values, font_size=9):
         row = table.rows[row_idx]
         mcid_col = len(values) - 1
@@ -357,7 +281,8 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
             r = p.add_run(str(val))
             r.font.size = Pt(font_size)
             r.font.name = 'Calibri'
-            if i >= 4:
+            # First column = predictor label (left-aligned); rest centered
+            if i >= 1:
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             if shade_row:
                 shading = cell._tc.get_or_add_tcPr()
@@ -377,69 +302,8 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
     def _pi(name):
         return pain_order.index(name) if name in pain_order else 99
 
-    # Section 1: Sleep -> Pain -> Gait
-    row_idx = add_section_header(table, row_idx,
-        f'Sleep \u2192 Pain \u2192 Gait ({len(rows_spg)} significant)', len(headers))
-    rows_spg.sort(key=lambda r: (_si(r['Sleep_X']), _pi(r['Pain_M'])))
-    for r in rows_spg:
-        vals = [
-            'Sleep \u2192 Pain \u2192 Gait',
-            short_sleep(r['Sleep_X']), r['Pain_M'], '\u2014',
-            r['N'], fmt_eff(r['indirect']), fmt_ci(r['ci_lo'], r['ci_hi']),
-            fmt_vpct(r['V_pct']),
-            fmt_p(r['FDR']),
-            make_interp_sleep(r['indirect'], r['Sleep_X']),
-            r['MCID'],
-        ]
-        row_idx = add_data_row(table, row_idx, vals)
-
-    # Section 2: Sleep -> Pain -> Cognition -> Gait (serial)
-    row_idx = add_section_header(table, row_idx,
-        f'Sleep \u2192 Pain \u2192 Cognition \u2192 Gait ({len(rows_serial)} significant)', len(headers))
-    rows_serial.sort(key=lambda r: (_si(r['Sleep_X']), _pi(r['Pain_M1'])))
-    for r in rows_serial:
-        vals = [
-            'Sleep \u2192 Pain \u2192 Cog \u2192 Gait',
-            short_sleep(r['Sleep_X']), r['Pain_M1'], r['Cog_M2'],
-            r['N'], fmt_eff(r['ind2']), fmt_ci(r['ind2_ci_lo'], r['ind2_ci_hi']),
-            fmt_vpct(r['ind2_V_pct']),
-            fmt_p(r['ind2_FDR']),
-            make_interp_sleep(r['ind2'], r['Sleep_X']),
-            r['ind2_MCID'],
-        ]
-        row_idx = add_data_row(table, row_idx, vals)
-
-    # Section 3: Pain -> Cognition -> Gait
-    row_idx = add_section_header(table, row_idx,
-        f'Pain \u2192 Cognition \u2192 Gait ({len(rows_pcg)} significant)', len(headers))
-    rows_pcg.sort(key=lambda r: _pi(r['Pain_X']))
-    for r in rows_pcg:
-        vals = [
-            'Pain \u2192 Cog \u2192 Gait',
-            '\u2014', r['Pain_X'], r['Cog_M'],
-            r['N'], fmt_eff(r['indirect']), fmt_ci(r['ci_lo'], r['ci_hi']),
-            fmt_vpct(r['V_pct']),
-            fmt_p(r['FDR']),
-            make_interp_pain(r['indirect'], r['Pain_X']),
-            r['MCID'],
-        ]
-        row_idx = add_data_row(table, row_idx, vals)
-
-    col_widths = [Inches(1.3), Inches(0.9), Inches(0.9), Inches(0.65),
-                  Inches(0.3), Inches(0.65), Inches(1.05), Inches(0.45), Inches(0.5),
-                  Inches(2.5), Inches(0.4)]
-    for i, width in enumerate(col_widths):
-        for row in table.rows:
-            row.cells[i].width = width
-
-    for row in table.rows:
-        for cell in row.cells:
-            for p in cell.paragraphs:
-                p.paragraph_format.space_before = Pt(1)
-                p.paragraph_format.space_after = Pt(1)
-
-    # Build version-aware table note
-    note_parts = [
+    # Shared note text (everything except the table-specific cog-mediator detail)
+    NOTE_BASE = (
         'Note. Indirect Effect = unstandardized indirect effect in original units '
         '(cm/s gait velocity per 1 unit of predictor). '
         'CI = 95% bias-corrected and accelerated bootstrap confidence interval. '
@@ -452,34 +316,179 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
         'Rows shaded in red indicate effects that did not reach the MCID. '
         'Pain paths modeled with two-part (logistic + OLS) approach for zero-inflation. '
         'FDR = false discovery rate correction applied within each path family. '
-    ]
-    if pain_filter == 'womac':
-        note_parts.append(
-            'All cognitive mediators = Trail Making Test A (processing speed). ')
-    elif pain_filter == 'gcps':
-        note_parts.append(
-            'All cognitive mediators = Trail Making Test A (processing speed), '
-            'except one GCPS Disability \u00d7 Stroop Color-Word combination. ')
-    else:
-        note_parts.append(
-            'All cognitive mediators = Trail Making Test A (processing speed), '
-            'except one GCPS Disability \u00d7 Stroop Color-Word combination. ')
-    note_parts.append(
         'Covariates: age and sex in all models; education added only on paths where '
-        'cognition is the dependent variable. N varies due to pairwise complete cases.')
+        'cognition is the dependent variable. N varies due to pairwise complete cases.'
+    )
 
-    p = doc.add_paragraph()
-    r = p.add_run(''.join(note_parts))
-    r.font.size = Pt(8)
-    r.italic = True
+    def make_doc():
+        """Create a fresh landscape A4 document with Calibri 10pt body."""
+        d = docx.Document()
+        for section in d.sections:
+            section.orientation = docx.enum.section.WD_ORIENT.LANDSCAPE
+            new_width, new_height = section.page_height, section.page_width
+            section.page_width = new_width
+            section.page_height = new_height
+            section.left_margin = Inches(0.5)
+            section.right_margin = Inches(0.5)
+        style = d.styles['Normal']
+        style.font.name = 'Calibri'
+        style.font.size = Pt(10)
+        return d
 
-    table_name = 'Table 1.docx' if pain_filter != 'all' else 'summary_results_table.docx'
-    outpath = os.path.join(docdir, table_name)
-    doc.save(outpath)
-    print(f"  Sleep \u2192 Pain \u2192 Gait: {len(rows_spg)} FDR-significant")
-    print(f"  Sleep \u2192 Pain \u2192 Cog \u2192 Gait: {len(rows_serial)} FDR-significant")
-    print(f"  Pain \u2192 Cog \u2192 Gait: {len(rows_pcg)} FDR-significant")
-    print(f"  Saved: {outpath}")
+    def write_table(d, title, headers, data_rows, col_widths, footnote):
+        """Write title paragraph + headed table + footnote into doc d."""
+        p = d.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        r = p.add_run(title)
+        r.bold = True
+        r.font.size = Pt(11)
+
+        table = d.add_table(rows=1 + len(data_rows), cols=len(headers))
+        table.style = 'Table Grid'
+        table.alignment = WD_TABLE_ALIGNMENT.CENTER
+
+        # Header row
+        hdr = table.rows[0]
+        for i, h in enumerate(headers):
+            cell = hdr.cells[i]
+            cell.text = ''
+            p = cell.paragraphs[0]
+            r = p.add_run(h)
+            r.bold = True
+            r.font.size = Pt(9)
+            r.font.name = 'Calibri'
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            shading = cell._tc.get_or_add_tcPr()
+            shd = docx.oxml.shared.OxmlElement('w:shd')
+            shd.set(qn('w:fill'), 'D9E2F3')
+            shd.set(qn('w:val'), 'clear')
+            shading.append(shd)
+
+        # Data rows
+        row_idx = 1
+        for vals in data_rows:
+            row_idx = add_data_row(table, row_idx, vals)
+
+        # Column widths
+        for i, width in enumerate(col_widths):
+            for row in table.rows:
+                row.cells[i].width = width
+
+        # Tight cell padding
+        for row in table.rows:
+            for cell in row.cells:
+                for p in cell.paragraphs:
+                    p.paragraph_format.space_before = Pt(1)
+                    p.paragraph_format.space_after = Pt(1)
+
+        # Footnote
+        p = d.add_paragraph()
+        r = p.add_run(footnote)
+        r.font.size = Pt(8)
+        r.italic = True
+
+    # ---------------------------------------------------------------
+    # Table 1a \u2014 Sleep -> Pain -> Gait
+    # Columns: Sleep | Pain | N | Indirect | 95% CI | V% | p (FDR) | Interpretation | MCID
+    # ---------------------------------------------------------------
+    rows_spg.sort(key=lambda r: (_si(r['Sleep_X']), _pi(r['Pain_M'])))
+    headers_a = ['Sleep', 'Pain', 'N', 'Indirect Effect', '95% CI', 'V%',
+                 'p (FDR)', 'Interpretation', 'MCID']
+    data_a = []
+    for r in rows_spg:
+        data_a.append([
+            short_sleep(r['Sleep_X']), r['Pain_M'],
+            r['N'], fmt_eff(r['indirect']), fmt_ci(r['ci_lo'], r['ci_hi']),
+            fmt_vpct(r['V_pct']),
+            fmt_p(r['FDR']),
+            make_interp_sleep(r['indirect'], r['Sleep_X']),
+            r['MCID'],
+        ])
+    col_widths_a = [Inches(1.1), Inches(1.0), Inches(0.4), Inches(0.85),
+                    Inches(1.2), Inches(0.55), Inches(0.6), Inches(2.7),
+                    Inches(0.5)]
+    title_a = (f'Table 1a. Sleep \u2192 Pain \u2192 Gait \u2014 Significant Indirect Effects '
+               f'After FDR Correction ({len(rows_spg)} significant)')
+    note_a = NOTE_BASE  # no cog-specific addendum (no cognition in this analysis)
+
+    # ---------------------------------------------------------------
+    # Table 1b \u2014 Sleep -> Pain -> Cognition -> Gait (serial ind2)
+    # Columns: Sleep | Pain | Cognition | N | Indirect | 95% CI | V% | p (FDR) | Interpretation | MCID
+    # ---------------------------------------------------------------
+    rows_serial.sort(key=lambda r: (_si(r['Sleep_X']), _pi(r['Pain_M1'])))
+    headers_b = ['Sleep', 'Pain', 'Cognition', 'N', 'Indirect Effect', '95% CI',
+                 'V%', 'p (FDR)', 'Interpretation', 'MCID']
+    data_b = []
+    for r in rows_serial:
+        data_b.append([
+            short_sleep(r['Sleep_X']), r['Pain_M1'], r['Cog_M2'],
+            r['N'], fmt_eff(r['ind2']), fmt_ci(r['ind2_ci_lo'], r['ind2_ci_hi']),
+            fmt_vpct(r['ind2_V_pct']),
+            fmt_p(r['ind2_FDR']),
+            make_interp_sleep(r['ind2'], r['Sleep_X']),
+            r['ind2_MCID'],
+        ])
+    col_widths_b = [Inches(1.1), Inches(0.9), Inches(0.85), Inches(0.4),
+                    Inches(0.85), Inches(1.15), Inches(0.55), Inches(0.6),
+                    Inches(2.5), Inches(0.5)]
+    title_b = (f'Table 1b. Sleep \u2192 Pain \u2192 Cognition \u2192 Gait \u2014 '
+               f'Significant Serial Indirect Effects After FDR Correction '
+               f'({len(rows_serial)} significant)')
+    if pain_filter == 'womac':
+        note_b = NOTE_BASE + (' All cognitive mediators in this table = '
+                              'Trail Making Test A (processing speed).')
+    else:
+        note_b = NOTE_BASE
+
+    # ---------------------------------------------------------------
+    # Table 1c \u2014 Pain -> Cognition -> Gait
+    # Columns: Pain | Cognition | N | Indirect | 95% CI | V% | p (FDR) | Interpretation | MCID
+    # ---------------------------------------------------------------
+    rows_pcg.sort(key=lambda r: _pi(r['Pain_X']))
+    headers_c = ['Pain', 'Cognition', 'N', 'Indirect Effect', '95% CI', 'V%',
+                 'p (FDR)', 'Interpretation', 'MCID']
+    data_c = []
+    for r in rows_pcg:
+        data_c.append([
+            r['Pain_X'], r['Cog_M'],
+            r['N'], fmt_eff(r['indirect']), fmt_ci(r['ci_lo'], r['ci_hi']),
+            fmt_vpct(r['V_pct']),
+            fmt_p(r['FDR']),
+            make_interp_pain(r['indirect'], r['Pain_X']),
+            r['MCID'],
+        ])
+    col_widths_c = [Inches(1.0), Inches(1.0), Inches(0.4), Inches(0.85),
+                    Inches(1.2), Inches(0.55), Inches(0.6), Inches(2.7),
+                    Inches(0.5)]
+    title_c = (f'Table 1c. Pain \u2192 Cognition \u2192 Gait \u2014 Significant Indirect '
+               f'Effects After FDR Correction ({len(rows_pcg)} significant)')
+    note_c = NOTE_BASE
+
+    # ---------------------------------------------------------------
+    # Save the three tables (only if they have data)
+    # ---------------------------------------------------------------
+    # When a pain filter is in effect, outputs already go to a pain-specific
+    # subdirectory, so no filename suffix is needed.
+    suffix = ''
+    table_specs = [
+        ('1a', 'Sleep \u2192 Pain \u2192 Gait', rows_spg,
+         title_a, headers_a, data_a, col_widths_a, note_a),
+        ('1b', 'Sleep \u2192 Pain \u2192 Cog \u2192 Gait', rows_serial,
+         title_b, headers_b, data_b, col_widths_b, note_b),
+        ('1c', 'Pain \u2192 Cog \u2192 Gait', rows_pcg,
+         title_c, headers_c, data_c, col_widths_c, note_c),
+    ]
+
+    for letter, label, rows_in, title, headers, data, col_widths, note in table_specs:
+        n_sig = len(rows_in)
+        if n_sig == 0:
+            print(f"  Table {letter} ({label}): 0 FDR-significant \u2014 skipped")
+            continue
+        d = make_doc()
+        write_table(d, title, headers, data, col_widths, note)
+        outpath = os.path.join(docdir, f'Table {letter}{suffix}.docx')
+        d.save(outpath)
+        print(f"  Table {letter} ({label}): {n_sig} FDR-significant -> {outpath}")
 
 
 def main():
