@@ -408,19 +408,15 @@ def main():
     fig_dir = os.path.join(script_dir, "figures")
     os.makedirs(fig_dir, exist_ok=True)
 
-    panel_path = os.path.join(fig_dir, "mediation_diagram_panels.png")
     unified_path = os.path.join(fig_dir, "mediation_diagram_unified.png")
-
-    make_panel_figure(panel_path)
     make_unified_figure(unified_path)
 
     # Copy to diagnostics_output
     diag_dir = os.path.join(os.path.dirname(script_dir), "diagnostics_output")
     if os.path.isdir(diag_dir):
-        for src in [panel_path, unified_path]:
-            dst = os.path.join(diag_dir, os.path.basename(src))
-            shutil.copy2(src, dst)
-            print(f"Copied → {dst}")
+        dst = os.path.join(diag_dir, os.path.basename(unified_path))
+        shutil.copy2(unified_path, dst)
+        print(f"Copied → {dst}")
     else:
         print(f"Warning: {diag_dir} not found, skipping copy")
 
