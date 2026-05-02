@@ -17,13 +17,13 @@ Usage:
 
 Paper analyses:
   1. twopart   — Two-part mediation: Sleep → Pain → Gait (24 models, indices 0-23)
-  2. standard  — Standard mediation: Pain → Cognition → Gait (12 models, indices 0-11)
-  3. serial    — Serial mediation: Sleep → Pain → Cognition → Gait (96 models, indices 0-95)
+  2. standard  — Standard mediation: Pain → Cognition → Gait (15 models, indices 0-14)
+  3. serial    — Serial mediation: Sleep → Pain → Cognition → Gait (120 models, indices 0-119)
 
 Model index mapping (deterministic, inner-variable-first ordering):
   twopart:  index = sleep_i * 3 + pain_j                 (8 sleep × 3 pain = 24)
-  standard: index = pain_i * 4 + cog_j                   (3 pain × 4 cog  = 12)
-  serial:   index = sleep_i * 12 + pain_j * 4 + cog_k    (8 × 3 × 4 = 96)
+  standard: index = pain_i * 5 + cog_j                   (3 pain × 5 cog  = 15)
+  serial:   index = sleep_i * 15 + pain_j * 5 + cog_k    (8 × 3 × 5 = 120)
 
 Output:
   With --model:    results/parts/{analysis}_{model:03d}.csv  (one row)
@@ -90,11 +90,13 @@ COLUMN_CONFIG = {
     },
     'cog_vars': {                            # cognitive mediators/moderators (M2 or W)
         'Trail A': 'bp_trail_a',             # seconds (lower = better processing speed)
-        'Trail B': 'bp_trail_b',             # seconds (lower = better executive function)
+        'Trail B': 'bp_trail_b',             # seconds (lower = better; processing speed + set-shifting)
+        'Trail Set-shifting': 'trail_setshifting',         # derived: Trail B − Trail A (executive cost)
         'Stroop Color-Word': 'bp_stroop_colorword_items',  # items (higher = better)
-        'Stroop Interference': 'stroop_interference',      # derived: color - colorword
+        'Stroop Interference': 'stroop_interference',      # derived: color − colorword
     },
-    'cog_raw_cols': ['bp_stroop_color_items', 'bp_stroop_colorword_items'],  # needed to derive Stroop Interference
+    'cog_raw_cols': ['bp_stroop_color_items', 'bp_stroop_colorword_items',  # needed to derive Stroop Interference
+                     'bp_trail_a', 'bp_trail_b'],                            # needed to derive Trail Set-shifting
     'sentinel_values': [-88, -99],           # coded as missing in original REDCap export
 }
 
@@ -184,6 +186,19 @@ def load_and_prepare(data_path):
     # This measures how much the conflicting word slows down color naming
     if 'bp_stroop_color_items' in df.columns and 'bp_stroop_colorword_items' in df.columns:
         df['stroop_interference'] = df['bp_stroop_color_items'] - df['bp_stroop_colorword_items']
+
+    # --- Derive Trail Set-shifting (Trail B − Trail A) ---
+    # The TMT B − A difference score isolates the executive/set-shifting component
+    # of Trail B from its underlying processing-speed component (which Trail A captures).
+    # Higher difference = MORE executive cost of switching = WORSE cognitive flexibility.
+    # See Sánchez-Cubillo et al. (2009) and Arbuthnott & Frank (2000).
+    # Sentinels are replaced with NaN below, so any (-88, -99) inputs propagate as NaN.
+    if 'bp_trail_a' in df.columns and 'bp_trail_b' in df.columns:
+        a_clean = pd.to_numeric(df['bp_trail_a'], errors='coerce')
+        b_clean = pd.to_numeric(df['bp_trail_b'], errors='coerce')
+        a_clean = a_clean.where(~a_clean.isin(COLUMN_CONFIG['sentinel_values']))
+        b_clean = b_clean.where(~b_clean.isin(COLUMN_CONFIG['sentinel_values']))
+        df['trail_setshifting'] = b_clean - a_clean
 
     # --- Clean sentinel values across all analysis columns ---
     # Build the list of every column used in any analysis (outcome, covariates,
@@ -680,7 +695,7 @@ def run_twopart_mediation(df, partsdir, n_boot, seed, model_index=None):
 #   b-path: Y ~ 1 + X + M + Age + Sex    → b1 = effect of M on Y, c' = direct effect
 #   Indirect effect = a1 * b1
 #
-# 3 pain × 4 cognition = 12 models. FDR across all 12.
+# 3 pain × 5 cognition = 15 models. FDR across all 15.
 
 def standard_mediation(x, m, y, cov_m, cov_y):
     """Standard OLS mediation: indirect = a1 * b1.
@@ -828,9 +843,9 @@ def _run_single_standard_model(model_index, df, n_boot, seed, partsdir):
 
 
 def run_standard_mediation(df, partsdir, n_boot, seed, model_index=None):
-    """Analysis 2: Standard OLS mediation — Pain → Cognition → Gait (12 models).
+    """Analysis 2: Standard OLS mediation — Pain → Cognition → Gait (15 models).
 
-    If model_index is given, runs only that model. Otherwise runs all 12 serially.
+    If model_index is given, runs only that model. Otherwise runs all 15 serially.
     Per-model results are written to partsdir as standard_{index:03d}.csv.
     FDR correction is handled by summarize.py.
     """
@@ -871,7 +886,7 @@ def run_standard_mediation(df, partsdir, n_boot, seed, model_index=None):
 #   ind4 = d21 * b2                     (Pain → Cognition → Gait, X-free sub-path)
 #   ind5 = dEdX * d21                   (Sleep → Pain → Cognition, Y-free sub-path)
 #
-# 8 sleep × 3 pain × 4 cog = 96 models.
+# 8 sleep × 3 pain × 5 cog = 120 models.
 
 def serial_mediation(x, m1, m2, y, cov_pain, cov_cog, cov_y):
     """Two-part for M1 (pain) + OLS for M2 (cognition) serial mediation.
@@ -940,8 +955,8 @@ def serial_mediation(x, m1, m2, y, cov_pain, cov_cog, cov_y):
 def _run_single_serial_model(model_index, df, n_boot, seed, partsdir):
     """Run a single serial mediation model and save to parts directory.
 
-    Model index mapping: index = sleep_i * 12 + pain_j * 4 + cog_k
-    (8 sleep × 3 pain × 4 cog = 96 models, indices 0-95)
+    Model index mapping: index = sleep_i * 15 + pain_j * 5 + cog_k
+    (8 sleep × 3 pain × 5 cog = 120 models, indices 0-119)
 
     Seed handling: seed = base_seed + sleep_i * 7 (matches original SLURM workers).
     """
@@ -1087,9 +1102,9 @@ def _run_single_serial_model(model_index, df, n_boot, seed, partsdir):
 
 
 def run_serial_mediation(df, partsdir, n_boot, seed, model_index=None):
-    """Analysis 3: Serial mediation — Sleep → Pain → Cognition → Gait (96 models).
+    """Analysis 3: Serial mediation — Sleep → Pain → Cognition → Gait (120 models).
 
-    If model_index is given, runs only that model. Otherwise runs all 96 serially.
+    If model_index is given, runs only that model. Otherwise runs all 120 serially.
     Per-model results are written to partsdir as serial_{index:03d}.csv.
     FDR correction is handled by summarize.py.
 
@@ -1125,8 +1140,8 @@ def main():
         epilog="""
 Analyses:
   twopart   Two-part mediation: Sleep -> Pain -> Gait (24 models, 0-23)
-  standard  Standard mediation: Pain -> Cognition -> Gait (12 models, 0-11)
-  serial    Serial mediation: Sleep -> Pain -> Cognition -> Gait (96 models, 0-95)
+  standard  Standard mediation: Pain -> Cognition -> Gait (15 models, 0-14)
+  serial    Serial mediation: Sleep -> Pain -> Cognition -> Gait (120 models, 0-119)
 
 Use --model to run a single model index (for SLURM array jobs).
 Use summarize.py afterward to combine results, apply FDR, and generate the Word table.

@@ -11,9 +11,9 @@
 #
 # Usage:
 #   cd sleep-pain-gait-mediation/
-#   sbatch --array=0-23 --job-name=twopart  submit.sh twopart  ../data/dataset.csv
-#   sbatch --array=0-11 --job-name=standard submit.sh standard ../data/dataset.csv
-#   sbatch --array=0-95 --job-name=serial   submit.sh serial   ../data/dataset.csv
+#   sbatch --array=0-23  --job-name=twopart  submit.sh twopart  ../data/dataset.csv
+#   sbatch --array=0-14  --job-name=standard submit.sh standard ../data/dataset.csv
+#   sbatch --array=0-119 --job-name=serial   submit.sh serial   ../data/dataset.csv
 #
 #   # After all jobs finish:
 #   python summarize.py

@@ -46,7 +46,8 @@ The script expects the following columns. Edit the `COLUMN_CONFIG` dictionary at
 | Stroop Color-Word | `bp_stroop_colorword_items` | Items completed (higher = better) |
 
 **Derived variables** (computed automatically):
-- `stroop_interference` = Stroop Color - Stroop Color-Word
+- `stroop_interference` = Stroop Color − Stroop Color-Word
+- `trail_setshifting` = Trail B − Trail A (executive cost / set-shifting; higher = worse)
 
 ## Sentinel Values
 

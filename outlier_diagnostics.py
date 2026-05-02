@@ -1053,8 +1053,8 @@ def main():
         epilog="""
 Analyses:
   twopart   Two-part mediation: Sleep -> Pain -> Gait (models 0-23)
-  standard  Standard mediation: Pain -> Cognition -> Gait (models 0-11)
-  serial    Serial mediation: Sleep -> Pain -> Cognition -> Gait (models 0-95)
+  standard  Standard mediation: Pain -> Cognition -> Gait (models 0-14)
+  serial    Serial mediation: Sleep -> Pain -> Cognition -> Gait (models 0-119)
 
 Examples:
   python outlier_diagnostics.py --analysis twopart  --model 0

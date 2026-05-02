@@ -409,53 +409,95 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
         r.font.size = Pt(8)
         r.italic = True
 
+    # When all rows in a table use the same pain measure (e.g., when --pain womac
+    # filters to WOMAC only), the Pain column is redundant. Drop it and name the
+    # pain measure in the title. Pain column is kept when >=2 distinct pain
+    # measures appear in the table's significant rows.
+    same_pain_spg    = bool(rows_spg)    and len(set(r['Pain_M']  for r in rows_spg))    == 1
+    same_pain_serial = bool(rows_serial) and len(set(r['Pain_M1'] for r in rows_serial)) == 1
+    same_pain_pcg    = bool(rows_pcg)    and len(set(r['Pain_X']  for r in rows_pcg))    == 1
+
+    def _title(stem, n_sig, rows, pain_field):
+        if rows and len(set(r[pain_field] for r in rows)) == 1:
+            return f'{stem} ({rows[0][pain_field]}; {n_sig} significant)'
+        return f'{stem} ({n_sig} significant)'
+
     # ---------------------------------------------------------------
     # Table 1 \u2014 Sleep -> Pain -> Gait
-    # Columns: Sleep | Pain | N | Indirect | 95% CI | V% | p (FDR) | Interpretation | MCID
+    # Columns: Sleep | [Pain] | N | Indirect | 95% CI | V% | p (FDR) | Interpretation | MCID
+    # Pain column included only when multiple pain measures are present.
     # ---------------------------------------------------------------
     rows_spg.sort(key=lambda r: (_si(r['Sleep_X']), _pi(r['Pain_M'])))
-    headers_a = ['Sleep', 'Pain', 'N', 'Indirect Effect', '95% CI', 'V%',
-                 'p (FDR)', 'Interpretation', 'MCID']
-    data_a = []
-    for r in rows_spg:
-        data_a.append([
+    if same_pain_spg:
+        headers_a = ['Sleep', 'N', 'Indirect Effect', '95% CI', 'V%',
+                     'p (FDR)', 'Interpretation', 'MCID']
+        data_a = [[
+            short_sleep(r['Sleep_X']),
+            r['N'], fmt_eff(r['indirect']), fmt_ci(r['ci_lo'], r['ci_hi']),
+            fmt_vpct(r['V_pct']),
+            fmt_p(r['FDR']),
+            make_interp_sleep(r['indirect'], r['Sleep_X']),
+            r['MCID'],
+        ] for r in rows_spg]
+        col_widths_a = [Inches(1.1), Inches(0.4), Inches(0.85),
+                        Inches(1.2), Inches(0.55), Inches(0.6), Inches(2.9),
+                        Inches(0.5)]
+    else:
+        headers_a = ['Sleep', 'Pain', 'N', 'Indirect Effect', '95% CI', 'V%',
+                     'p (FDR)', 'Interpretation', 'MCID']
+        data_a = [[
             short_sleep(r['Sleep_X']), r['Pain_M'],
             r['N'], fmt_eff(r['indirect']), fmt_ci(r['ci_lo'], r['ci_hi']),
             fmt_vpct(r['V_pct']),
             fmt_p(r['FDR']),
             make_interp_sleep(r['indirect'], r['Sleep_X']),
             r['MCID'],
-        ])
-    col_widths_a = [Inches(1.1), Inches(1.0), Inches(0.4), Inches(0.85),
-                    Inches(1.2), Inches(0.55), Inches(0.6), Inches(2.7),
-                    Inches(0.5)]
-    title_a = (f'Table 1. Sleep \u2192 Pain \u2192 Gait \u2014 Significant Indirect Effects '
-               f'After FDR Correction ({len(rows_spg)} significant)')
-    note_a = build_note(data_a, has_twopart=True)  # pain is mediator → two-part used
+        ] for r in rows_spg]
+        col_widths_a = [Inches(1.1), Inches(1.0), Inches(0.4), Inches(0.85),
+                        Inches(1.2), Inches(0.55), Inches(0.6), Inches(2.7),
+                        Inches(0.5)]
+    title_a = _title(
+        'Table 1. Sleep \u2192 Pain \u2192 Gait \u2014 Significant Indirect Effects After FDR Correction',
+        len(rows_spg), rows_spg, 'Pain_M')
+    note_a = build_note(data_a, has_twopart=True)  # pain is mediator -> two-part used
 
     # ---------------------------------------------------------------
     # Table 2 \u2014 Sleep -> Pain -> Cognition -> Gait (serial ind2)
-    # Columns: Sleep | Pain | Cognition | N | Indirect | 95% CI | V% | p (FDR) | Interpretation | MCID
+    # Columns: Sleep | [Pain] | Cognition | N | Indirect | 95% CI | V% | p (FDR) | Interpretation | MCID
+    # Pain column included only when multiple pain measures are present.
     # ---------------------------------------------------------------
     rows_serial.sort(key=lambda r: (_si(r['Sleep_X']), _pi(r['Pain_M1'])))
-    headers_b = ['Sleep', 'Pain', 'Cognition', 'N', 'Indirect Effect', '95% CI',
-                 'V%', 'p (FDR)', 'Interpretation', 'MCID']
-    data_b = []
-    for r in rows_serial:
-        data_b.append([
+    if same_pain_serial:
+        headers_b = ['Sleep', 'Cognition', 'N', 'Indirect Effect', '95% CI',
+                     'V%', 'p (FDR)', 'Interpretation', 'MCID']
+        data_b = [[
+            short_sleep(r['Sleep_X']), r['Cog_M2'],
+            r['N'], fmt_eff(r['ind2']), fmt_ci(r['ind2_ci_lo'], r['ind2_ci_hi']),
+            fmt_vpct(r['ind2_V_pct']),
+            fmt_p(r['ind2_FDR']),
+            make_interp_sleep(r['ind2'], r['Sleep_X']),
+            r['ind2_MCID'],
+        ] for r in rows_serial]
+        col_widths_b = [Inches(1.1), Inches(0.9), Inches(0.4),
+                        Inches(0.85), Inches(1.15), Inches(0.55), Inches(0.6),
+                        Inches(2.5), Inches(0.5)]
+    else:
+        headers_b = ['Sleep', 'Pain', 'Cognition', 'N', 'Indirect Effect', '95% CI',
+                     'V%', 'p (FDR)', 'Interpretation', 'MCID']
+        data_b = [[
             short_sleep(r['Sleep_X']), r['Pain_M1'], r['Cog_M2'],
             r['N'], fmt_eff(r['ind2']), fmt_ci(r['ind2_ci_lo'], r['ind2_ci_hi']),
             fmt_vpct(r['ind2_V_pct']),
             fmt_p(r['ind2_FDR']),
             make_interp_sleep(r['ind2'], r['Sleep_X']),
             r['ind2_MCID'],
-        ])
-    col_widths_b = [Inches(1.1), Inches(0.9), Inches(0.85), Inches(0.4),
-                    Inches(0.85), Inches(1.15), Inches(0.55), Inches(0.6),
-                    Inches(2.5), Inches(0.5)]
-    title_b = (f'Table 2. Sleep \u2192 Pain \u2192 Cognition \u2192 Gait \u2014 '
-               f'Significant Serial Indirect Effects After FDR Correction '
-               f'({len(rows_serial)} significant)')
+        ] for r in rows_serial]
+        col_widths_b = [Inches(1.1), Inches(0.9), Inches(0.85), Inches(0.4),
+                        Inches(0.85), Inches(1.15), Inches(0.55), Inches(0.6),
+                        Inches(2.5), Inches(0.5)]
+    title_b = _title(
+        'Table 2. Sleep \u2192 Pain \u2192 Cognition \u2192 Gait \u2014 Significant Serial Indirect Effects After FDR Correction',
+        len(rows_serial), rows_serial, 'Pain_M1')
     if pain_filter == 'womac':
         addendum_b = ('All cognitive mediators in this table = '
                       'Trail Making Test A (processing speed).')
@@ -465,29 +507,44 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
 
     # ---------------------------------------------------------------
     # Table 3 \u2014 Pain -> Cognition -> Gait
-    # Columns: Pain | Cognition | N | Indirect | 95% CI | V% | p (FDR) | Interpretation | MCID
+    # Columns: [Pain] | Cognition | N | Indirect | 95% CI | V% | p (FDR) | Interpretation | MCID
+    # Pain column included only when multiple pain measures are present.
     # ---------------------------------------------------------------
     rows_pcg.sort(key=lambda r: _pi(r['Pain_X']))
-    headers_c = ['Pain', 'Cognition', 'N', 'Indirect Effect', '95% CI', 'V%',
-                 'p (FDR)', 'Interpretation', 'MCID']
-    data_c = []
-    for r in rows_pcg:
-        data_c.append([
+    if same_pain_pcg:
+        headers_c = ['Cognition', 'N', 'Indirect Effect', '95% CI', 'V%',
+                     'p (FDR)', 'Interpretation', 'MCID']
+        data_c = [[
+            r['Cog_M'],
+            r['N'], fmt_eff(r['indirect']), fmt_ci(r['ci_lo'], r['ci_hi']),
+            fmt_vpct(r['V_pct']),
+            fmt_p(r['FDR']),
+            make_interp_pain(r['indirect'], r['Pain_X']),
+            r['MCID'],
+        ] for r in rows_pcg]
+        col_widths_c = [Inches(1.0), Inches(0.4), Inches(0.85),
+                        Inches(1.2), Inches(0.55), Inches(0.6), Inches(2.9),
+                        Inches(0.5)]
+    else:
+        headers_c = ['Pain', 'Cognition', 'N', 'Indirect Effect', '95% CI', 'V%',
+                     'p (FDR)', 'Interpretation', 'MCID']
+        data_c = [[
             r['Pain_X'], r['Cog_M'],
             r['N'], fmt_eff(r['indirect']), fmt_ci(r['ci_lo'], r['ci_hi']),
             fmt_vpct(r['V_pct']),
             fmt_p(r['FDR']),
             make_interp_pain(r['indirect'], r['Pain_X']),
             r['MCID'],
-        ])
-    col_widths_c = [Inches(1.0), Inches(1.0), Inches(0.4), Inches(0.85),
-                    Inches(1.2), Inches(0.55), Inches(0.6), Inches(2.7),
-                    Inches(0.5)]
-    title_c = (f'Table 3. Pain \u2192 Cognition \u2192 Gait \u2014 Significant Indirect '
-               f'Effects After FDR Correction ({len(rows_pcg)} significant)')
-    note_c = build_note(data_c, has_twopart=False)  # pain is predictor → standard OLS only
+        ] for r in rows_pcg]
+        col_widths_c = [Inches(1.0), Inches(1.0), Inches(0.4), Inches(0.85),
+                        Inches(1.2), Inches(0.55), Inches(0.6), Inches(2.7),
+                        Inches(0.5)]
+    title_c = _title(
+        'Table 3. Pain \u2192 Cognition \u2192 Gait \u2014 Significant Indirect Effects After FDR Correction',
+        len(rows_pcg), rows_pcg, 'Pain_X')
+    note_c = build_note(data_c, has_twopart=False)  # pain is predictor -> standard OLS only
 
-    # ---------------------------------------------------------------
+        # ---------------------------------------------------------------
     # Save the three tables (only if they have data)
     # ---------------------------------------------------------------
     # When a pain filter is in effect, outputs already go to a pain-specific
