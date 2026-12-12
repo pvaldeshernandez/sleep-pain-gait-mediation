@@ -149,7 +149,7 @@ Consult it before writing new code; update it whenever a function is added, remo
 
 ## Outlier diagnostics (Supplement)
 
-- **outlier_diagnostics.py**: descriptives, Cook's distance per path and leave-one-out sensitivity for one model; writes figures and `figures/<analysis>_<idx>/stats.json`. The sensitivity part uses the revision functions:
+- **outlier_diagnostics.py**: descriptives, Cook's distance per path and leave-one-out sensitivity for one model; writes figures and `figures/<analysis>_<idx>/stats.json` (`--outdir` sets another parent folder than `figures/`). The sensitivity part uses the revision functions:
   - `_compute_indirect(analysis, arrays, ctx)`: two-part and serial: gait change (cm/s) for the IQR sleep contrast, from `ie_core.fit_twopart` and `indirect_along`. Standard: a1·b1 per predictor unit.
   - `_sensitivity_context(df, sub, mcfg)`: the sleep contrast (`ie_run.contrast_reference`) and the covariate point, fixed for every refit.
   - `_estimate_with_ci(analysis, arrays, ctx, n_boot)`: estimate, CI and p. BCa in every analysis (as Tables 1–3): `ie_core.scalar_stats` for two-part and serial, the submitted `bca_ci`/`bca_pvalue` for standard.

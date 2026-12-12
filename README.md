@@ -136,6 +136,10 @@ Model-level results only; no participant-level data.
 The per-model outputs of `ie_run.py` (`<analysis>_<index>.json` with the curves, and `.npz` with the bootstrap
 and jackknife draws) and the figures are not tracked.
 
+The pipeline is deterministic (seed 42). A complete rerun from the data on 2026-12-12 (all 89 models, the
+confounding analysis, the influential-observation diagnostics, tables and figures) reproduced these files and
+the figures of the manuscript exactly.
+
 ## Scripts
 
 | File | Role |

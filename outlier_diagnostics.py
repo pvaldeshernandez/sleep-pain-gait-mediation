@@ -98,7 +98,7 @@ def resolve_model(analysis, model_index):
             'all_cov_cols': cov_cols,
             'var_cols': [x_col, m_col, y_col],
             'var_labels': [x_label, m_label, 'Gait Velocity (cm/s)'],
-            'all_cols': list(set([x_col, m_col, y_col] + cov_cols)),
+            'all_cols': sorted(set([x_col, m_col, y_col] + cov_cols)),
             'title_str': f'{x_label} \u2192 {m_label} \u2192 Gait Velocity',
             'pairs': [
                 (x_col, m_col, f'a-path: {x_label} vs {m_label}'),
@@ -123,10 +123,10 @@ def resolve_model(analysis, model_index):
             'y_col': y_col, 'y_label': 'Gait Velocity (cm/s)',
             'cov_cols': cov_cols,                # b-path: gait DV \u2192 age + sex
             'cov_cog_cols': cov_cog_cols,        # a-path: cognition DV \u2192 + education
-            'all_cov_cols': list(set(cov_cols) | set(cov_cog_cols)),
+            'all_cov_cols': sorted(set(cov_cols) | set(cov_cog_cols)),
             'var_cols': [x_col, m_col, y_col],
             'var_labels': [x_label, m_label, 'Gait Velocity (cm/s)'],
-            'all_cols': list(set([x_col, m_col, y_col]) | set(cov_cols) | set(cov_cog_cols)),
+            'all_cols': sorted(set([x_col, m_col, y_col]) | set(cov_cols) | set(cov_cog_cols)),
             'title_str': f'{x_label} \u2192 {m_label} \u2192 Gait Velocity',
             'pairs': [
                 (x_col, m_col, f'a-path: {x_label} vs {m_label}'),
@@ -157,10 +157,10 @@ def resolve_model(analysis, model_index):
             'y_col': y_col, 'y_label': 'Gait Velocity (cm/s)',
             'cov_cols': cov_cols,                # default for pain / gait DV paths
             'cov_cog_cols': cov_cog_cols,        # d-path (M2 = cognition DV) \u2192 + education
-            'all_cov_cols': list(set(cov_cols) | set(cov_cog_cols)),
+            'all_cov_cols': sorted(set(cov_cols) | set(cov_cog_cols)),
             'var_cols': [x_col, m1_col, m2_col, y_col],
             'var_labels': [x_label, m1_label, m2_label, 'Gait Velocity (cm/s)'],
-            'all_cols': list(set([x_col, m1_col, m2_col, y_col]) | set(cov_cols) | set(cov_cog_cols)),
+            'all_cols': sorted(set([x_col, m1_col, m2_col, y_col]) | set(cov_cols) | set(cov_cog_cols)),
             'title_str': f'{x_label} \u2192 {m1_label} \u2192 {m2_label} \u2192 Gait Velocity',
             'pairs': [
                 (x_col, m1_col, f'X\u2192M1: {x_label} vs {m1_label}'),
@@ -1254,16 +1254,19 @@ Examples:
     parser.add_argument('--replot', action='store_true',
                         help='Only redraw fig_sensitivity.png from the saved stats.json (no data, no bootstrap)')
 
+    parser.add_argument('--outdir', default=os.path.join(SCRIPT_DIR, 'figures'),
+                        help='Parent folder of the output folder {analysis}_{model:03d}/ (default: figures/)')
+
     args = parser.parse_args()
+    # Output directory: <outdir>/{analysis}_{model:03d}/
+    fig_dir = os.path.join(args.outdir, f'{args.analysis}_{args.model:03d}')
     if args.replot:
-        replot_sensitivity(os.path.join(SCRIPT_DIR, 'figures', f'{args.analysis}_{args.model:03d}'))
+        replot_sensitivity(fig_dir)
         return
 
     # Default data path
     data_path = args.data or os.path.join(os.path.dirname(SCRIPT_DIR), 'data', 'dataset.csv')
 
-    # Output directory: figures/{analysis}_{model:03d}/
-    fig_dir = os.path.join(SCRIPT_DIR, 'figures', f'{args.analysis}_{args.model:03d}')
     os.makedirs(fig_dir, exist_ok=True)
 
     # Resolve model
