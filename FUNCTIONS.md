@@ -1,0 +1,226 @@
+# Function registry
+
+Tree of every module, function and nested function in this repository (file → function → inner function).
+Consult it before writing new code; update it whenever a function is added, removed or changed.
+
+**Two pipelines live here.**
+
+- **Submitted pipeline** (`run_analyses.py` → `summarize.py`, launched by `submit.sh`) reproduces the J Pain submission.
+- **Revision pipeline** (`ie_run.py` → `ie_summarize.py` → `ie_plot.py`, launched by `ie_submit.sh`) is built on the canonical module `ie_core.py`.
+
+**Known defect in the submitted pipeline.** `twopart_mediation_no_mod` and `serial_mediation` compute dE/dX = g1·E(M|M>0) + P·a1. The logistic term is missing P(1 − P). The revision pipeline does not use these two functions; it uses `ie_core.expected_mediator` and `ie_core.indirect_along`. `outlier_diagnostics.py` was ported on 2026-12-02 and no longer calls them.
+
+## Revision pipeline
+
+- **ie_core.py**: canonical pieces for the indirect-effect analyses: the two-part mediator, effects along sleep, bootstrap bands, and variance-based effect sizes. Reuses `ols_beta` and `logistic_coefs` from run_analyses.py.
+  - `SLEEP_NAME`, `COG_NAME`: display names for figures and tables (dicts).
+  - `design(*blocks)`: builds a design matrix, an intercept column followed by each block (a vector or an (n, k) array; k may be 0).
+  - `r2(X, y)`: R² of the OLS fit of y on X (X includes the intercept).
+  - `sigmoid(z)`: the logistic function.
+  - `fit_twopart(x, m, covs)`: fits the two-part model of a zero-inflated mediator. Returns `gam` (logit of P(m > 0), fit on everyone) and `a` (OLS of m among m > 0).
+  - `expected_mediator(gam, a, cov_point, x)`: P, μ, E = P·μ and dE/dx = g1·P(1 − P)·μ + a1·P at the x values, with covariates fixed at `cov_point`.
+  - `indirect_along(gam, a, mult, cov_point, kind, at)`: indirect effect through the two-part mediator times the downstream multiplier (b1, or d21·b2). The `kind` sets the form:
+    - `'curve'`: mult·dE/dx at each x;
+    - `'jumps'`: mult·[E(k+1) − E(k)];
+    - `'contrast'`: mult·[E(x′) − E(x)].
+  - `parts_along(gam, a, mult, cov_point, kind, at)`: splits the effect of `indirect_along` (same arguments) into an occurrence part and a severity part that add up to it exactly. Returns (occurrence, severity).
+    - `'curve'`: mult·g1·P(1 − P)·μ and mult·a1·P at each x;
+    - `'jumps'`, `'contrast'`: mult·ΔP·mean(μ) and mult·Δμ·mean(P) per step (means over the two ends of the step).
+  - `contrast_parts(gam, a, mult, cov_point, pair)`: shim for `parts_along(..., 'contrast', pair)`.
+  - `eval_points(x, kind, step)`: where to evaluate an effect. A curve uses a fine grid (step 0.1) over the observed range; jumps use the integer levels from min to max.
+  - `iqr_pair(x)`: the 25th → 75th percentile contrast, rounded to scale points. If both percentiles round to the same point, it widens by one point and returns a flag.
+  - `level_counts(x)`: participants at each observed value.
+  - `bootstrap(stat, n, B, rng, ok)`: case-resampling bootstrap of `stat(idx) -> dict`. Resamples rejected by the guard stay NaN and are counted as failed.
+  - `jackknife(stat, n)`: leave-one-out values of `stat(idx) -> dict`, for the BCa acceleration.
+  - `bca_constants(d, est, jack)`: BCa bias correction z0 and acceleration acc per column (same formulas as `run_analyses.bca_ci`).
+  - `bca_position(level, z0, acc)`: nominal one-sided level → position of the BCa limit in the sorted draws.
+  - `bca_level(position, z0, acc)`: the inverse, position in the draws → nominal level.
+  - `_limits(d, level, z0, acc)`: BCa limit of each column at a nominal level.
+  - `bca_pointwise_p(d, z0, acc)`: two-sided BCa p per column (smallest α whose interval excludes 0).
+  - `pointwise_p(d)`: two-sided percentile-bootstrap p per column.
+  - `band_stats(draws, alpha, est, jack, constants)`: BCa when `est` and `jack` (or `constants`) are given, percentile otherwise. Per column of draws, returns:
+    - the pointwise band and the simultaneous band (pointwise at the calibrated α*);
+    - the pointwise p;
+    - the global p for "the effect is 0 at every column".
+  - `scalar_stats(draws, alpha, est, jack)`: CI and p for a one-number effect, BCa or percentile by the same rule. Limits equal `run_analyses.bca_ci` exactly.
+  - `summarize_draws(est, draws, alpha, jack)`: applies `scalar_stats` or `band_stats` to each named effect.
+  - `r2_beyond(y, preds, covs)`: share of y's covariate-adjusted variance explained by `preds` (Frisch–Waugh–Lovell).
+  - `commonality(y, preds, covs)`: Mood (1969) commonality parts for every subset of the named predictors.
+    - With {X, M}, the X+M part is Fairchild et al.'s (2009) R²med.
+    - With {X, M1, M2}, the X+M1+M2 part is the serial extension.
+  - `partial_r2(y, preds, covs, term)`: partial r² of one predictor, (R²full − R²without) / (1 − R²without).
+- **ie_run.py**: fits one model, bootstraps it, and writes `results/revision/<analysis>_<idx>.json` and `.npz`. Intervals are BCa (bootstrap plus jackknife, both saved in the `.npz`); `--ci percentile` gives percentile intervals. Sensitivity runs: `--extra-covs` adds covariates to every equation; `--pain-var "LABEL=column"` swaps the pain measure (GCPS runs in `results/revision_gcps_*`). `--complete-on` restricts the sample to participants with those columns observed without adding them to the model (the unadjusted PSQI global model in the mood-adjusted sample, `results/revision_mood_sample`). `MAIN_PAIN` keeps the paper's pain measure, so every run uses the main-analysis sleep contrast.
+  - `model_labels(analysis, index)`: the (sleep, pain, cognition) labels for a model index. The index order matches run_analyses.py.
+  - `complete_cases(df, cols)`: complete cases over all model columns, one N per model (the run_analyses.py rule).
+  - `contrast_reference(df, sleep_label, pain_col)`: sleep values in the measure's Analysis 1 sample (age and sex only, pain column `pain_col`), the source of the IQR contrast for every analysis and sensitivity run.
+  - `sleep_kind(label)`: `'curve'` for the PSQI global score (0–21), `'jumps'` for the 0–3 components.
+  - `pain_guard(m)`: resample guard, at least 10 people with pain and 3 without (as in the paper code).
+  - `run_twopart(sub, labels, B, rng, x_ref)`: Analysis 1. The IQR contrast comes from `x_ref`, the sleep values in the Analysis 1 sample, so every analysis uses the same x → x′. Covers the effect along sleep and its occurrence and severity parts along sleep (`ie_occurrence`, `ie_severity`; added 2026-12-11, every earlier number reproduced exactly, earlier files in `results/archive/revision_before_parts_2026-12-11`), the IQR contrasts (indirect, direct, total), the occurrence and severity parts of the indirect contrast, the coefficients, commonality and partial r² (a, b, c′).
+    - `stat(idx)`: all quantities for one resample.
+  - `run_serial(sub, labels, B, rng, x_ref)`: Analysis 2 (IQR contrast from `x_ref`, as in Analysis 1). Covers the serial and pain-only effects along sleep, the occurrence and severity parts of the serial effect along sleep (`ie_serial_occurrence`, `ie_serial_severity`; added 2026-12-11), the cognition-only effect, the contrasts, the coefficients, the 3-predictor commonality and partial r² (a1, a2, d21, b1, b2, c′).
+    - `stat(idx)`: all quantities for one resample.
+  - `run_standard(df, sub, labels, B, seed)`: Analysis 3 exactly as submitted (`_run_standard_mediation_model`, BCa, same seed), plus commonality and partial r².
+  - `to_json(o)`: converts numpy types for json.
+  - `main()`: command-line entry point. `--extra-covs` adds covariates to every equation (sensitivity runs); use `--outdir` to keep those apart.
+- **ie_summarize.py**: applies BH-FDR within each family (one p per model) and writes `results/revision/table_<analysis>.csv`, plus `levels_<analysis>.csv` (Analyses 1 and 2: every effect along sleep at each sleep level).
+  - `load(indir, analysis)`: the model summaries in model order.
+  - `effect_cols(r, key, prefix)`: estimate, CI and p of one effect. For an effect along sleep, the global p and the share of sleep values where each band excludes 0.
+  - `variance_cols(r, common_key)`: R²med (%), R²med as a % of the model R², the share of total variance, every commonality part, and the partial r² per path.
+  - `table(rs, analysis)`: one row per model, with the FDR columns.
+  - `area(x, y, lo, hi)`: area under a curve between two x values (trapezoids over the grid).
+  - `levels(rs)`: long table of every effect along sleep at each level: local effect per point at each integer score and its area between the contrast scores (PSQI global score), effect of each 1-point step (components), with pointwise and simultaneous limits. The values the Results quote at scores 4 and 10 and the areas of Appendix A.
+  - `main()`: command-line entry point.
+- **ie_plot.py**: eight-panel figures (PSQI global curve, then C1–C7 jumps). Reads the JSONs only.
+  - `runs(mask)`: runs of equal consecutive values in a boolean array, as (start, stop, value).
+  - `excludes_zero(e)`: where the simultaneous band or interval of an effect excludes 0.
+  - `counts_of(r)`: the level → n mapping.
+  - `shade_unobserved(axes, counts, scale_max)`: diagonal stripes (`HATCH`) over every scale value that nobody had.
+  - `count_strip(ax, counts, scale_max, xlabel, nmax)`: participants per level, under each panel.
+  - `effect_axes(fig, cell, ratio)`: an effect axis stacked over a count-strip axis.
+  - `frame(a, h, r, nmax, ylim)`: everything in a panel but the effect: stripes over unobserved values, axis limits and ticks, count strip.
+  - `draw_curve(a, r, e, model_sig, color)`: curve and simultaneous band, blue where the band excludes 0 and the model survives FDR (`model_sig`), gray elsewhere. With `color`, the whole curve takes that color (one series among several).
+  - `draw_jumps(a, r, e, model_sig, color, dodge, marker)`: dot and simultaneous-interval bar (pointwise intervals are in the JSON but not drawn), blue where the interval excludes 0 and the model survives FDR, gray otherwise. With `color`, a fixed-color series shifted sideways by `dodge`, hollow marker where the interval includes 0.
+  - `label_and_letter(fig, ax, letter, label_x, letter_x)`: places the y label and panel letter at fixed figure x, so A/B/F and their labels line up (`LABEL_GAP`, `LETTER_GAP`).
+  - `padded(lo, hi, pad)`: y-limits that include 0.
+  - `legend_groups(blue, unobserved)`: legend entries: the shapes of Panel A and Panels B–H, then the color rule shared by all panels, then the stripes (only if some sleep value is unobserved).
+  - `draw_legends(fig, ax, groups, gap)`: stacks one titled legend per group in an empty axes and centers the stack.
+  - `ink_bbox(fig, pad)`: bounding box (inches) of all axes, texts and legends; used by `figure` for saving, because `bbox_inches="tight"` cut the legends and the last x label in the PNG and PDF.
+  - `layout(rs)`: the eight-panel layout shared by the figures. Returns the figure, the panels (effect axis, strip axis, model, strip height; PSQI global first) and the legend axis.
+  - `label_panels(fig, panels, name)`: panel letters and y labels (`name` plus the unit of each panel type); C1–C7 share the y axis.
+  - `save(fig, out, export)`: PNG and PDF; `export` also saves the submission JPEG (400 dpi).
+  - `figure(rs, key, out, fdr, export)`: one effect in the layout. One color rule: blue where the band or interval excludes 0 and the model has FDR p < .05, gray elsewhere. Panel A is the wide PSQI panel; B–H are C1–C7 with a shared y axis; the two legends (Panel A; Panels B–H) go in the last slot.
+  - `PARTS`: the two parts of an indirect association (suffix of the effect key, name, color, marker, sideways shift).
+  - `part_keys(total)`: effect keys of the two parts of the effect `total` (`ie` → `ie_occurrence`, `ie_severity`).
+  - `has_parts(rs, total)`: whether every model holds the two parts of `total`.
+  - `sum_style(solid)`: line properties of the sum of the two parts: solid black, or hollowed out (its two fine edges only, same overall width `SUM_LW`, see-through) where the sum is not distinguishable from 0.
+  - `parts_legend_groups(unobserved, solid_sum, hollow_sum)`: legend entries of `figure_parts` (parts, their bands, the sum and its solid/hollow rule, stripes).
+  - `draw_sum(a, r, e, model_sig, jumps, half)`: the sum of the two parts (the effect `e`) without its band, as a black line (over the parts) or one black dash per step (wider than the pair of markers, under them); solid where its band or interval excludes 0 and the model survives FDR, hollow elsewhere.
+  - `figure_parts(rs, out, total, fdr, export)`: the paper's Figures 2, 3 and S9–S11. The two parts of the effect `total` (presence of pain, pain severity) in the same layout, each with its simultaneous band or interval (color and marker identify the part; hollow marker = interval includes 0), and their sum (`draw_sum`), which carries the significance rule of `figure` as solid vs hollow.
+  - `venn_r2med(r, out, names)`: schematic Venn diagram (predictor, mediator, outcome) with the region shared by all three shaded and labeled with the model's R²med, for the response letter. Not to scale. Reads `r["commonality"]["parts"]["X+M"]`.
+  - `main()`: draws Analysis 1 (`ie`) and one Analysis 2 figure per cognitive measure (`ie_serial`). `--export DIR` writes `Figure 2.jpg` (Analysis 1) and `Figure 3.jpg` (Trail A).
+    - `draw(rs, key, stem, fdr, jpg)`: the total-only figure (`figure`) and, when the results hold the two parts, the two-part figure (`figure_parts`, `<stem>_parts`), which is then the one exported.
+    - `fdr_of(analysis, col, cognition)`: {sleep: FDR p} from the ie_summarize table.
+- **ie_tables_docx.py**: writes Tables 1–3 into the revision's Word files as tracked changes. Old title, table and note are deleted and new ones inserted. It rebuilds from the submitted body; `--force` overwrites.
+  - class `Ids`: unique w:id values for the tracked-change marks.
+    - `mark(kind)`: an empty `<w:ins/>` or `<w:del/>` mark.
+    - `wrap(kind, inner)`: wraps runs in `<w:ins>` or `<w:del>`.
+  - `num`, `eff`, `pval`, `r2s`, `shift`, `r2med`: number formatting (true minus sign, none on a value that rounds to zero; `< 0.001`; every number below 1 keeps its leading zero). `eff(est, lo, hi, sep)`: `sep='\n'` puts the interval on a second line.
+  - `ci_of(r, key)`: cell text of one effect of a table row, estimate and 95% CI on two lines.
+  - `share(r, part, total)`: a part as a percentage of its total for the same shift; a dash when the CI of the total includes zero.
+  - `segments(text)`: splits `_{...}` subscripts.
+  - `runs(text, ids, bold, italic, sz, font)`: inserted runs (subscripts; a newline becomes a line break).
+  - `cell(text, width, ids, align, bold, fill)`: an inserted table cell.
+  - `new_table(header, widths, rows, bold_cells, ids)`: the inserted table (repeating header row).
+  - `delete_runs(xml, ids)`: marks text runs as deleted.
+  - `delete_table(tbl, ids)`: marks every row of the submitted table as deleted.
+  - `replace_paragraph_text(p, new_text, ids, **fmt)`: deletes the old text and inserts the new text in the same paragraph.
+  - `replace_note(p, note, ids, sz)`: the table note; only the leading "Note." label is italic.
+  - `revise_body(doc, title, table_xml, note, ids)`: the tracked body (title, old table, separator, new table, note).
+  - `table1_content(t)`, `table2_content(t)`: header, widths, rows and bold cells of Tables 1 and 2, with the two parts (presence of pain, pain severity) of the indirect and of the serial association for the 25th-to-75th percentile shift and the share of the presence part (added 2026-12-11; reused by `documents/JPAIN revision/working/tracked_edits/tables_parts_2026-12-11.py` and `tables_share_2026-12-11.py`, which replaced the tables in place).
+  - `table1(t, ids)`, `table2(t, ids)`, `table3(t, ids)`: title, table and note for each analysis (Table 2 = the TMT-A rows).
+  - `write_docx(src_revision, body, out)`: copies the .docx, replacing only document.xml.
+  - `main()`: command-line entry point. `--tables` limits which files are written.
+- **desc_compute.py**: participant characteristics (descriptives) for the analysis sample. Writes `results/revision/table_descriptives_<gait>.csv`; no Word output.
+  - `prorated_sum(items, max_missing)`: item sum, prorated when at most `max_missing` items are missing.
+  - `score_bdi(df, drop)`: BDI-II total; items 16 and 18 are stored with half-point codes for the a/b options. `drop` leaves items out.
+  - `score_stai_trait(df)`: STAI trait score (items stored 0–3, positive items reversed).
+  - `score_bmi(df)`: BMI from height (cm) and weight (kg); heights under 120 cm are set missing.
+  - `chronic_pain(df)`: pain on most days in the past 3 months, from the pain history form (complete forms only).
+  - `baseline_long(long_path)`: baseline rows of the long export, indexed by participant.
+  - `baseline_scores(lo)`: every scored baseline instrument, one row per participant.
+  - `analysis_dataset(long_path, data_path)`: the analysis dataset plus the scored covariates (`--dataset-out` writes it; used for `data/dataset_covariates.csv`).
+  - `build(long_path, merged_path, data_path, gait)`: one row per participant in the sample, with every scored variable. `gait` is `combined` (the analysis sample) or `baseline`.
+  - `n_tag(v, n)`, `mean_sd(v, n, median)`, `count_pct(v, n)`: cell formatting, with `[n=x]` when values are missing.
+  - `groups(d)`: all, any vs no WOMAC pain, chronic vs no chronic pain.
+  - `table(d)`: the table as a DataFrame, plus the group sizes.
+    - `add(label, fn, kind)`, `m(col, median)`, `c(col)`: row builders.
+  - `main()`: command-line entry point.
+- **desc_docx.py**: fills a template .docx table from the descriptives CSV. Template rows without a CSV row are marked pending.
+  - `set_text(cell, text)`: replaces a cell's text, keeping the first run's formatting.
+  - `fill(doc, t, pending)`: refills the table by row label; returns the pending labels.
+  - `main()`: command-line entry point.
+- **ie_confound.py**: sensitivity to an unmeasured confounder (Cinelli & Hazlett, 2020), closed form. Writes `results/revision/table_confounding.csv` and `table_confounding_benchmarks.csv`.
+  - `robustness(pr2, df, alpha)`: robustness value RV and RV_alpha from the partial r² of a path term.
+  - `path_row(sub, outcome, term, others, covs)`: N, df, partial r², RV, RV_alpha and √RV for one path coefficient.
+  - `benchmark_rows(sub, outcome, term, others, covs)`: partial r² of each covariate with the outcome and with the path term.
+  - `paths(analysis, labels)`: the mediator → outcome paths of a model (pain → gait; pain → cognition and cognition → gait).
+  - `main()`: command-line entry point; `--benchmarks` adds covariates used only as benchmarks.
+- **ie_submit.sh**: SLURM array launcher, one model per task, CPU only. Optional 4th to 6th arguments: extra covariates, the output folder, and another pain measure as `LABEL=column`.
+
+## Outlier diagnostics (Supplement)
+
+- **outlier_diagnostics.py**: descriptives, Cook's distance per path and leave-one-out sensitivity for one model; writes figures and `figures/<analysis>_<idx>/stats.json`. The sensitivity part uses the revision functions:
+  - `_compute_indirect(analysis, arrays, ctx)`: two-part and serial: gait change (cm/s) for the IQR sleep contrast, from `ie_core.fit_twopart` and `indirect_along`. Standard: a1·b1 per predictor unit.
+  - `_sensitivity_context(df, sub, mcfg)`: the sleep contrast (`ie_run.contrast_reference`) and the covariate point, fixed for every refit.
+  - `_estimate_with_ci(analysis, arrays, ctx, n_boot)`: estimate, CI and p. BCa in every analysis (as Tables 1–3): `ie_core.scalar_stats` for two-part and serial, the submitted `bca_ci`/`bca_pvalue` for standard.
+  - `sensitivity_label(analysis, x_label, pair)`: the x-axis label of the forest plot ("Indirect association (…)" or "Serial indirect association (…)").
+  - `compute_sensitivity(sub, mcfg, flagged_indices, n_boot, ctx)`: full sample, then each flagged participant left out (compute only).
+  - `plot_sensitivity(results, effect_label, fig_dir)`: the forest plot, from saved results (plot only).
+  - `fig_sensitivity(sub, mcfg, flagged_indices, fig_dir, n_boot, ctx)`: shim that calls the two above.
+  - `replot_sensitivity(fig_dir)`: redraws the forest plot from `stats.json` (`--replot`).
+- **submit_diagnostics.sh**: SLURM launcher for it (CPU).
+
+## Submitted pipeline
+
+- **run_analyses.py**: behavioral mediation analyses for sleep, pain, cognition and gait (as submitted).
+  - `compute_vpct(indirect, c_prime)`: V% = |IE| / (|IE| + |c′|) × 100. This is a share of the effect, not of the variance.
+  - `compute_mcid(indirect, x_var)`: compares the gait change for a meaningful predictor shift with the 5 cm/s MCID.
+  - `load_and_prepare(data_path, extra_cols)`: loads the CSV, derives Stroop Interference, and sets sentinel codes to NaN (also in `extra_cols`, columns outside `COLUMN_CONFIG`).
+  - `ols_beta(X, y)`: OLS coefficients (lstsq).
+  - `logistic_coefs(X, y_binary)`: logistic regression by BFGS.
+    - `neg_ll(beta)`: the negative log-likelihood.
+  - `bca_ci(boot_stats, original_stat, jackknife_stats, alpha)`: BCa bootstrap CI.
+  - `bca_pvalue(boot_stats, original_stat, jackknife_stats, n_alpha)`: BCa p by CI inversion.
+  - `bh_fdr(pvals)`: Benjamini–Hochberg adjusted p values.
+  - `twopart_mediation_no_mod(x, m, y, cov_m, cov_y)`: two-part indirect effect. **Uses the submitted dE/dX (missing P(1 − P)).**
+  - `_run_single_twopart_model(model_index, df, n_boot, seed, partsdir)`: one Analysis 1 model, BCa.
+  - `run_twopart_mediation(df, partsdir, n_boot, seed, model_index)`: Analysis 1 driver.
+  - `standard_mediation(x, m, y, cov_m, cov_y)`: OLS mediation, a1·b1.
+  - `_run_standard_mediation_model(x_col, m_col, y_col, cov_m_cols, cov_y_cols, df, n_boot, n_alpha)`: one OLS mediation model with BCa (reused by `ie_run.run_standard`).
+  - `_run_single_standard_model(model_index, df, n_boot, seed, partsdir)`: one Pain → Cognition → Gait model.
+  - `run_standard_mediation(df, partsdir, n_boot, seed, model_index)`: driver for Pain → Cognition → Gait.
+  - `serial_mediation(x, m1, m2, y, cov_pain, cov_cog, cov_y)`: two-part (pain) plus OLS (cognition) serial mediation. **Uses the submitted dE/dX.**
+  - `_run_single_serial_model(model_index, df, n_boot, seed, partsdir)`: one serial model, BCa.
+  - `run_serial_mediation(df, partsdir, n_boot, seed, model_index)`: serial driver.
+  - `main()`: command-line entry point.
+- **summarize.py**: combines per-model CSVs, applies FDR, and writes the submitted Word tables.
+  - `filter_by_pain(rdf, analysis, pain_set)`: keeps the rows for the chosen pain measures.
+  - `combine_parts(partsdir, analysis, resultsdir)`: concatenates the per-model CSVs.
+  - `apply_fdr_twopart(rdf)`, `apply_fdr_standard(rdf)`, `apply_fdr_serial(rdf)`: FDR per family.
+  - `report_twopart(rdf)`, `report_standard(rdf)`, `report_serial(rdf)`: console summaries.
+  - `generate_summary_table(outdir, docdir, pain_filter)`: the three Word tables.
+    - `fmt_p(p)`, `fmt_ci(lo, hi)`, `fmt_eff(val)`, `fmt_vpct(val)`: number formatting.
+    - `make_interp_sleep(indirect, sleep_var)`, `make_interp_pain(indirect, pain_var)`: the "Interpretation" column.
+    - `short_sleep(name)`, `_si(name)`, `_pi(name)`: label helpers.
+    - `add_data_row(table, row_idx, values, font_size)`: writes one table row.
+    - `build_note(data, has_twopart, extra_addendum)`: the table footnote.
+    - `make_doc()`: a landscape A4 document.
+    - `write_table(d, title, headers, data_rows, col_widths, footnote)`: title, table and footnote.
+    - `_title(stem, n_sig, rows, pain_field)`: the table title.
+  - `main()`: command-line entry point.
+- **submit.sh**: SLURM launcher for run_analyses.py. Its `spg` conda environment no longer exists.
+
+## Other
+
+- **mediation_diagrams.py**: the path diagram (Figure 1).
+  - `draw_box(ax, cx, cy, label, box_w, box_h, show_measures)`: a rounded box with its label and measures.
+  - `straight(ax, p0, p1, label, color, dy, label_above, lw, zorder)`: a horizontal labeled arrow.
+  - `curved_below(...)`, `curved_above(...)`: Bezier arrows below and above the boxes.
+  - `make_panel_figure(outpath)`: the panel layout (unused alternative).
+  - `_arrow(ax, p0, p1, label, color, linestyle, lw, label_frac, label_side, label_offset, zorder)`: a general labeled arrow.
+  - `make_unified_figure(outpath)`: the diamond layout used for Figure 1.
+    - `offset_pair(p0, p1, dist)`: offsets parallel arrows.
+  - `main()`: command-line entry point.
+- **outlier_diagnostics.py** (other functions; the sensitivity functions are listed under "Outlier diagnostics" above): Cook's D, univariate and bivariate plots (Supplement).
+  - `resolve_model(analysis, model_index)`: the model configuration.
+  - `ols_with_diagnostics(X, y)`: OLS with residuals, hat values and Cook's D.
+  - `logistic_cooks_distance(X, y_binary)`: Cook's D for a logistic GLM.
+  - `compute_all_path_cooks(sub, mcfg)`: Cook's D for every regression path.
+  - `union_flagged_indices(path_cooks)`: the flagged observations across paths.
+  - `fig_univariate(sub, mcfg, fig_dir)`, `fig_bivariate(sub, mcfg, path_cooks, fig_dir)`, `fig_cooks_distance(sub, mcfg, fig_dir)`: diagnostic figures.
+  - `_extract_arrays(sub, mcfg)`, `_subset_arrays(arrays, idx)`: array helpers.
+  - `_short_label(label)`, `_drop_obs_label(mcfg, sub, drop_idx)`: label helpers.
+  - `_jsonable(x)`: numpy → JSON conversion.
+  - `write_stats_json(...)`: writes stats.json for the Supplement generator.
+  - `print_summary(...)`: console summary.
+  - `main()`: command-line entry point.

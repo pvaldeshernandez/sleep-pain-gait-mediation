@@ -18,6 +18,7 @@ Usage:
 """
 
 import argparse
+import json
 import os
 import sys
 import numpy as np
@@ -38,12 +39,12 @@ from run_analyses import (
     load_and_prepare,
     COLUMN_CONFIG,
     logistic_coefs,
-    twopart_mediation_no_mod,
     standard_mediation,
-    serial_mediation,
     bca_ci,
     bca_pvalue,
 )
+from ie_core import design, fit_twopart, indirect_along, iqr_pair, ols_beta, scalar_stats
+from ie_run import contrast_reference, pain_guard
 
 # ---------------------------------------------------------------------------
 # Style
@@ -82,8 +83,8 @@ def resolve_model(analysis, model_index):
     cog_vars = list(cfg['cog_vars'].items())
 
     if analysis == 'twopart':
-        sleep_i = model_index // 3
-        pain_j = model_index % 3
+        sleep_i = model_index // len(pain_vars)
+        pain_j = model_index % len(pain_vars)
         x_label, x_col = sleep_vars[sleep_i]
         m_label, m_col = pain_vars[pain_j]
         return {
@@ -698,37 +699,82 @@ def fig_cooks_distance(sub, mcfg, fig_dir):
 # ---------------------------------------------------------------------------
 # Mediation wrappers for sensitivity analysis
 # ---------------------------------------------------------------------------
-def _compute_indirect(analysis, arrays):
+def _compute_indirect(analysis, arrays, ctx=None):
     """Compute the target indirect effect for a given analysis type.
+
+    Two-part and serial models use the canonical ie_core functions: the indirect effect is the change in
+    gait (cm/s) for the sleep contrast ctx['pair'] (25th -> 75th percentile), with covariates at ctx['cov_point'].
+    The standard (linear) model is a1*b1 per unit of the predictor.
 
     Parameters:
         analysis: str, one of 'twopart', 'standard', 'serial'
         arrays: dict with numpy arrays. Twopart uses (x, m, y, cov). Standard and
                 serial use path-specific covariate arrays — see _extract_arrays.
+        ctx: dict with 'pair' and 'cov_point' (two-part and serial only)
 
     Returns:
-        float or None if model fails
+        float or None if the sample fails the pain guard (fewer than 10 with pain or 3 without)
     """
-    if analysis == 'twopart':
-        res = twopart_mediation_no_mod(
-            arrays['x'], arrays['m'], arrays['y'], arrays['cov'], arrays['cov'])
-        if res is None:
-            return None
-        return res[7]  # indirect
-
-    elif analysis == 'standard':
+    if analysis == 'standard':
         res = standard_mediation(
             arrays['x'], arrays['m'], arrays['y'],
             arrays['cov_m'], arrays['cov_y'])
         return res[3]  # indirect
 
-    elif analysis == 'serial':
-        res = serial_mediation(
-            arrays['x'], arrays['m1'], arrays['m2'], arrays['y'],
-            arrays['cov_pain'], arrays['cov_cog'], arrays['cov_y'])
-        if res is None:
-            return None
-        return res[11]  # ind2 (serial path)
+    m = arrays['m'] if analysis == 'twopart' else arrays['m1']
+    if not pain_guard(m)(np.arange(len(m))):
+        return None
+    if analysis == 'twopart':
+        x, y, C = arrays['x'], arrays['y'], arrays['cov']
+        gam, a = fit_twopart(x, m, C)
+        b = ols_beta(design(x, m, C), y)                       # intercept, c', b1, covs
+        mult = b[2]
+    else:
+        x, m2, y = arrays['x'], arrays['m2'], arrays['y']
+        gam, a = fit_twopart(x, m, arrays['cov_pain'])
+        bm = ols_beta(design(x, m, arrays['cov_cog']), m2)     # intercept, a2, d21, covs
+        by = ols_beta(design(x, m, m2, arrays['cov_y']), y)    # intercept, c', b1, b2, covs
+        mult = bm[2] * by[3]                                   # serial path
+    return indirect_along(gam, a, mult, ctx['cov_point'], 'contrast', ctx['pair'])
+
+
+def _sensitivity_context(df, sub, mcfg):
+    """Sleep contrast (from the measure's Analysis 1 sample) and covariate point, fixed for every refit."""
+    if mcfg['analysis'] == 'standard':
+        return None
+    m_label = mcfg['m_label'] if mcfg['analysis'] == 'twopart' else mcfg['m1_label']
+    pair, _ = iqr_pair(contrast_reference(df, mcfg['x_label'], COLUMN_CONFIG['pain_vars'][m_label]))
+    return {'pair': pair, 'cov_point': sub[mcfg['cov_cols']].values.astype(float).mean(0)}
+
+
+def _estimate_with_ci(analysis, arrays, ctx, n_boot):
+    """Indirect effect with its bootstrap CI and p. Returns (estimate, lo, hi, p, n_failed) or None.
+
+    BCa (jackknife acceleration) in every analysis, as in Tables 1-3. Standard uses the submitted
+    bca_ci / bca_pvalue; two-part and serial use ie_core.scalar_stats (same limits, closed-form p).
+    Resamples failing the pain guard are left out.
+    """
+    n = len(arrays['y'])
+    est = _compute_indirect(analysis, arrays, ctx)
+    if est is None:
+        return None
+    boot = np.full(n_boot, np.nan)
+    for i in range(n_boot):
+        idx = np.random.randint(0, n, size=n)
+        val = _compute_indirect(analysis, _subset_arrays(arrays, idx), ctx)
+        if val is not None:
+            boot[i] = val
+    n_failed = int(np.isnan(boot).sum())
+    jack = np.zeros(n)
+    for i in range(n):
+        idx = np.concatenate([np.arange(0, i), np.arange(i + 1, n)])
+        val = _compute_indirect(analysis, _subset_arrays(arrays, idx), ctx)
+        jack[i] = np.nan if val is None else val
+    if analysis == 'standard':
+        lo, hi = bca_ci(boot, est, jack)
+        return est, lo, hi, bca_pvalue(boot, est, jack), n_failed
+    st = scalar_stats(boot, est=est, jack=jack[~np.isnan(jack)])
+    return est, st['lo'], st['hi'], st['p'], n_failed
 
 
 def _extract_arrays(sub, mcfg):
@@ -808,8 +854,21 @@ def _drop_obs_label(mcfg, sub, drop_idx):
 # ---------------------------------------------------------------------------
 # Figure 4: Sensitivity — leave-one-out for each Cook's D outlier
 # ---------------------------------------------------------------------------
-def fig_sensitivity(sub, mcfg, flagged_indices, fig_dir, n_boot=5000):
-    """Forest plot: indirect effect with vs without each flagged outlier."""
+def sensitivity_label(analysis, x_label, pair=None):
+    """Axis label of the sensitivity forest plot: what the number is.
+
+    pair: the two sleep values of the contrast (two-part and serial analyses); None for the simple analysis.
+    """
+    if analysis == 'standard':
+        return f"Indirect association (cm/s per {_short_label(x_label)} point)"
+    lo, hi = (int(v) for v in pair)
+    which = 'Serial indirect association' if analysis == 'serial' else 'Indirect association'
+    return f"{which} (cm/s, {_short_label(x_label)} {lo} \u2192 {hi})"
+
+
+def compute_sensitivity(sub, mcfg, flagged_indices, n_boot=5000, ctx=None):
+    """Indirect association (estimate, BCa CI, p) in the full sample and after removing each flagged
+    observation. Compute only; plot_sensitivity draws the result."""
     seed = 42
     np.random.seed(seed)
     analysis = mcfg['analysis']
@@ -817,56 +876,17 @@ def fig_sensitivity(sub, mcfg, flagged_indices, fig_dir, n_boot=5000):
     arrays_full = _extract_arrays(sub, mcfg)
     n_full = len(sub)
 
-    # Indirect effect label depends on analysis type — use actual variable names
-    if analysis == 'twopart':
-        effect_label = 'Indirect Effect (ab)'
-        effect_name = (f"Two-Part Mediation Indirect Effect\n"
-                       f"{mcfg['x_label']} \u2192 {mcfg['m_label']} \u2192 Gait Velocity")
-    elif analysis == 'standard':
-        effect_label = 'Indirect Effect (ab)'
-        effect_name = (f"Standard Mediation Indirect Effect\n"
-                       f"{mcfg['x_label']} \u2192 {mcfg['m_label']} \u2192 Gait Velocity")
-    elif analysis == 'serial':
-        effect_label = 'Serial Indirect Effect (ind2)'
-        effect_name = (f"Serial Mediation ind2\n"
-                       f"{mcfg['x_label']} \u2192 {mcfg['m1_label']} \u2192 "
-                       f"{mcfg['m2_label']} \u2192 Gait Velocity")
-
     # --- Full-sample estimate with bootstrap CI ---
     print("  Computing full-sample mediation with bootstrap...")
-    indirect_full = _compute_indirect(analysis, arrays_full)
-    if indirect_full is None:
+    full = _estimate_with_ci(analysis, arrays_full, ctx, n_boot)
+    if full is None:
         print("  ERROR: Full-sample model failed")
         return []
-
-    # Jackknife for full sample
-    jack_full = np.zeros(n_full)
-    for i in range(n_full):
-        idx = np.concatenate([np.arange(0, i), np.arange(i + 1, n_full)])
-        val = _compute_indirect(analysis, _subset_arrays(arrays_full, idx))
-        jack_full[i] = val if val is not None else indirect_full
-
-    # Bootstrap for full sample
-    boot_full = np.zeros(n_boot)
-    n_failed = 0
-    for i in range(n_boot):
-        idx = np.random.randint(0, n_full, size=n_full)
-        val = _compute_indirect(analysis, _subset_arrays(arrays_full, idx))
-        if val is not None:
-            boot_full[i] = val
-        else:
-            boot_full[i] = 0.0
-            n_failed += 1
-
-    ci_full = bca_ci(boot_full, indirect_full, jack_full)
-    p_full = bca_pvalue(boot_full, indirect_full, jack_full)
+    indirect_full = full[0]
 
     results = [{
         'label': f'Full sample (N={n_full})',
-        'indirect': indirect_full,
-        'ci_lo': ci_full[0],
-        'ci_hi': ci_full[1],
-        'p': p_full,
+        'indirect': full[0], 'ci_lo': full[1], 'ci_hi': full[2], 'p': full[3], 'n_failed': full[4],
         'idx': None,
     }]
 
@@ -875,45 +895,21 @@ def fig_sensitivity(sub, mcfg, flagged_indices, fig_dir, n_boot=5000):
         print(f"  Leave-one-out: dropping index {drop_idx}...")
         np.random.seed(seed)
         keep = np.concatenate([np.arange(0, drop_idx), np.arange(drop_idx + 1, n_full)])
-        arrays_loo = _subset_arrays(arrays_full, keep)
-        n_loo = len(keep)
-
-        indirect_loo = _compute_indirect(analysis, arrays_loo)
-        if indirect_loo is None:
+        loo = _estimate_with_ci(analysis, _subset_arrays(arrays_full, keep), ctx, n_boot)
+        if loo is None:
             print(f"    Skipped (model failed)")
             continue
-
-        # Jackknife
-        jack_loo = np.zeros(n_loo)
-        for i in range(n_loo):
-            idx = np.concatenate([np.arange(0, i), np.arange(i + 1, n_loo)])
-            val = _compute_indirect(analysis, _subset_arrays(arrays_loo, idx))
-            jack_loo[i] = val if val is not None else indirect_loo
-
-        # Bootstrap
-        boot_loo = np.zeros(n_boot)
-        for i in range(n_boot):
-            idx = np.random.randint(0, n_loo, size=n_loo)
-            val = _compute_indirect(analysis, _subset_arrays(arrays_loo, idx))
-            if val is not None:
-                boot_loo[i] = val
-            else:
-                boot_loo[i] = 0.0
-
-        ci_loo = bca_ci(boot_loo, indirect_loo, jack_loo)
-        p_loo = bca_pvalue(boot_loo, indirect_loo, jack_loo)
-
-        label = _drop_obs_label(mcfg, sub, drop_idx)
         results.append({
-            'label': label,
-            'indirect': indirect_loo,
-            'ci_lo': ci_loo[0],
-            'ci_hi': ci_loo[1],
-            'p': p_loo,
+            'label': _drop_obs_label(mcfg, sub, drop_idx),
+            'indirect': loo[0], 'ci_lo': loo[1], 'ci_hi': loo[2], 'p': loo[3], 'n_failed': loo[4],
             'idx': drop_idx,
         })
+    return results
 
-    # --- Plot ---
+
+def plot_sensitivity(results, effect_label, fig_dir):
+    """Forest plot of the sensitivity results (full sample in black, leave-one-out in blue). Plot only."""
+    indirect_full = results[0]['indirect']
     n_res = len(results)
     row_height = 0.65  # compact vertical spacing
     fig, ax = plt.subplots(figsize=(16, max(6, 2.0 + row_height * n_res)))
@@ -939,14 +935,199 @@ def fig_sensitivity(sub, mcfg, flagged_indices, fig_dir, n_boot=5000):
     ax.set_yticks(y_positions)
     ax.set_yticklabels([r['label'] for r in results], fontsize=14)
     ax.set_xlabel(effect_label, fontsize=16)
-    ax.set_title(f'Sensitivity Analysis: {effect_name}', fontsize=18)
     ax.tick_params(axis='x', labelsize=14)
     plt.tight_layout()
     outpath = os.path.join(fig_dir, 'fig_sensitivity.png')
     fig.savefig(outpath, dpi=300, bbox_inches='tight')
     plt.close(fig)
     print(f"  Saved: {outpath}")
+    return outpath
+
+
+def fig_sensitivity(sub, mcfg, flagged_indices, fig_dir, n_boot=5000, ctx=None):
+    """Computes the leave-one-out sensitivity results and draws the forest plot (shim over the two steps)."""
+    results = compute_sensitivity(sub, mcfg, flagged_indices, n_boot=n_boot, ctx=ctx)
+    if results:
+        pair = None if ctx is None else ctx['pair']
+        plot_sensitivity(results, sensitivity_label(mcfg['analysis'], mcfg['x_label'], pair), fig_dir)
     return results
+
+
+def replot_sensitivity(fig_dir):
+    """Redraws fig_sensitivity.png from the stats.json saved in fig_dir, without refitting anything."""
+    with open(os.path.join(fig_dir, 'stats.json')) as f:
+        st = json.load(f)
+    eff = st.get('sensitivity_effect')
+    label = sensitivity_label(st['analysis'], st['var_labels'][0], None if eff is None else eff['contrast'])
+    return plot_sensitivity([st['sensitivity_full_sample']] + st['sensitivity_loo'], label, fig_dir)
+
+
+# ---------------------------------------------------------------------------
+# Machine-readable serialization of computed diagnostics
+# ---------------------------------------------------------------------------
+def _jsonable(x):
+    """Convert numpy scalars/arrays to plain Python for json.dump."""
+    if isinstance(x, (np.integer,)):
+        return int(x)
+    if isinstance(x, (np.floating,)):
+        return float(x)
+    if isinstance(x, (np.ndarray,)):
+        return [_jsonable(v) for v in x.tolist()]
+    if isinstance(x, dict):
+        return {k: _jsonable(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_jsonable(v) for v in x]
+    return x
+
+
+def write_stats_json(sub, mcfg, outlier_3sd, flagged_indices, path_cooks,
+                     sensitivity_results, fig_dir, n_boot, ctx=None):
+    """Serialize every computed number the diagnostics report uses to stats.json.
+
+    This is the machine-readable twin of print_summary(): it captures the same
+    descriptives, 3-SD outliers, per-path Cook's D flagging, union, and
+    leave-one-out sensitivity numbers, so downstream reporting (the
+    Supplementary Materials generator) reads them from disk instead of
+    hardcoding hand-copied values. Computation is unchanged; this only writes.
+    """
+    analysis = mcfg['analysis']
+
+    # --- Descriptive statistics (same columns/labels as print_summary) ---
+    desc_cols = mcfg['var_cols'] + mcfg['cov_cols']
+    desc_labels = mcfg['var_labels'] + ['Age', 'Sex (% female)']
+    descriptives = []
+    for col, label in zip(desc_cols, desc_labels):
+        vals = sub[col].values
+        if col == 'demo_gender':
+            descriptives.append({
+                'variable': label, 'col': col,
+                'pct_female': float((vals == 2).mean() * 100.0),
+                'mean': None, 'sd': None, 'min': None, 'max': None,
+            })
+        else:
+            descriptives.append({
+                'variable': label, 'col': col,
+                'pct_female': None,
+                'mean': float(vals.mean()),
+                'sd': float(vals.std(ddof=1)),
+                'min': float(vals.min()),
+                'max': float(vals.max()),
+            })
+
+    # --- 3-SD univariate outliers ---
+    outliers_3sd = {}
+    for col in mcfg['var_cols']:
+        indices = list(outlier_3sd.get(col, []))
+        vals = sub[col].values
+        mean = float(np.mean(vals)); sd = float(np.std(vals, ddof=1))
+        entries = []
+        for idx in indices:
+            entries.append({
+                'idx': int(idx),
+                'value': float(vals[idx]),
+                'z': float((vals[idx] - mean) / sd) if sd else None,
+            })
+        outliers_3sd[col] = entries
+
+    # --- Per-path Cook's D flagging ---
+    paths = []
+    for path_label, info in path_cooks.items():
+        flagged_full = sorted(int(i) for i in info['flagged'])
+        # Map each flagged full-sample index to its Cook's D on this path.
+        cd = info['cooks_d']
+        full_indices = list(info['full_indices'])
+        pos_of_full = {int(fi): k for k, fi in enumerate(full_indices)}
+        flagged_d = {}
+        for fi in flagged_full:
+            k = pos_of_full.get(fi)
+            if k is not None:
+                flagged_d[str(fi)] = float(cd[k])
+        paths.append({
+            'path_label': path_label,
+            'equation': info['equation'],
+            'n': int(info['n']),
+            'threshold': float(info['threshold']),
+            'n_flagged': len(flagged_full),
+            'flagged_indices': flagged_full,
+            'flagged_cooks_d': flagged_d,
+        })
+
+    # --- Union of flagged observations (with per-obs profile + paths hit) ---
+    union_sorted = sorted(int(i) for i in flagged_indices)
+    union_profiles = []
+    for idx in union_sorted:
+        row = sub.iloc[idx]
+        paths_hit = []
+        for pname, pinfo in path_cooks.items():
+            if idx in pinfo['flagged']:
+                paths_hit.append(pname.split('(')[0].strip())
+        profile = {
+            'idx': int(idx),
+            'paths_hit': paths_hit,
+            'age': float(row['demo_age']),
+            'sex': 'F' if row['demo_gender'] == 2 else 'M',
+        }
+        # Every model variable value for this observation (drives the
+        # Clinical Plausibility narrative without hand-copying).
+        for col, label in zip(mcfg['var_cols'], mcfg['var_labels']):
+            profile[col] = float(row[col])
+        union_profiles.append(profile)
+
+    # --- Sensitivity: full-sample estimate + each leave-one-out condition ---
+    sensitivity = []
+    for res in (sensitivity_results or []):
+        sensitivity.append({
+            'label': res['label'],
+            'idx': (None if res['idx'] is None else int(res['idx'])),
+            'is_full_sample': res['idx'] is None,
+            'indirect': float(res['indirect']),
+            'ci_lo': float(res['ci_lo']),
+            'ci_hi': float(res['ci_hi']),
+            'p': float(res['p']),
+        })
+    loo = [s for s in sensitivity if not s['is_full_sample']]
+    full = next((s for s in sensitivity if s['is_full_sample']), None)
+    if loo:
+        ind_vals = [s['indirect'] for s in loo]
+        p_vals = [s['p'] for s in loo]
+        loo_summary = {
+            'n_conditions': len(loo),
+            'indirect_min': min(ind_vals),
+            'indirect_max': max(ind_vals),
+            'p_max': max(p_vals),
+        }
+    else:
+        loo_summary = {'n_conditions': 0, 'indirect_min': None,
+                       'indirect_max': None, 'p_max': None}
+
+    out = {
+        'analysis': analysis,
+        'model_index': mcfg['model_index'],
+        'title_str': mcfg['title_str'],
+        'n': int(len(sub)),
+        'n_boot': int(n_boot),
+        'sensitivity_effect': (None if ctx is None else {
+            'unit': 'cm/s for the sleep contrast', 'contrast': [float(v) for v in ctx['pair']],
+            'cov_point': [float(v) for v in ctx['cov_point']], 'ci': 'BCa bootstrap'}),
+        'covariates': list(mcfg['all_cov_cols']),
+        'var_cols': list(mcfg['var_cols']),
+        'var_labels': list(mcfg['var_labels']),
+        'descriptives': descriptives,
+        'outliers_3sd': outliers_3sd,
+        'paths': paths,
+        'n_union_flagged': len(union_sorted),
+        'union_indices': union_sorted,
+        'union_profiles': union_profiles,
+        'sensitivity_full_sample': full,
+        'sensitivity_loo': loo,
+        'sensitivity_loo_summary': loo_summary,
+    }
+
+    outpath = os.path.join(fig_dir, 'stats.json')
+    with open(outpath, 'w') as f:
+        json.dump(_jsonable(out), f, indent=2)
+    print(f"  Saved: {outpath}")
+    return outpath
 
 
 # ---------------------------------------------------------------------------
@@ -1052,9 +1233,9 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Analyses:
-  twopart   Two-part mediation: Sleep -> Pain -> Gait (models 0-23)
-  standard  Standard mediation: Pain -> Cognition -> Gait (models 0-14)
-  serial    Serial mediation: Sleep -> Pain -> Cognition -> Gait (models 0-119)
+  twopart   Two-part mediation: Sleep -> Pain -> Gait (models 0-7)
+  standard  Standard mediation: Pain -> Cognition -> Gait (models 0-3)
+  serial    Serial mediation: Sleep -> Pain -> Cognition -> Gait (models 0-31)
 
 Examples:
   python outlier_diagnostics.py --analysis twopart  --model 0
@@ -1070,7 +1251,13 @@ Examples:
     parser.add_argument('--n-boot', type=int, default=5000,
                         help='Number of bootstrap resamples for sensitivity (default: 5000)')
 
+    parser.add_argument('--replot', action='store_true',
+                        help='Only redraw fig_sensitivity.png from the saved stats.json (no data, no bootstrap)')
+
     args = parser.parse_args()
+    if args.replot:
+        replot_sensitivity(os.path.join(SCRIPT_DIR, 'figures', f'{args.analysis}_{args.model:03d}'))
+        return
 
     # Default data path
     data_path = args.data or os.path.join(os.path.dirname(SCRIPT_DIR), 'data', 'dataset.csv')
@@ -1109,10 +1296,16 @@ Examples:
 
     # Figure 4: Sensitivity analysis
     print(f"\nFigure 4: Sensitivity analysis ({len(flagged_indices)} union-flagged outliers to test)...")
-    sensitivity_results = fig_sensitivity(sub, mcfg, flagged_indices, fig_dir, n_boot=args.n_boot)
+    ctx = _sensitivity_context(df, sub, mcfg)
+    sensitivity_results = fig_sensitivity(sub, mcfg, flagged_indices, fig_dir, n_boot=args.n_boot, ctx=ctx)
 
     # Text summary
     print_summary(sub, mcfg, outlier_3sd, flagged_indices, path_cooks, sensitivity_results)
+
+    # Machine-readable serialization (twin of the text summary) for reporting.
+    print("\nWriting stats.json...")
+    write_stats_json(sub, mcfg, outlier_3sd, flagged_indices, path_cooks,
+                     sensitivity_results, fig_dir, args.n_boot, ctx=ctx)
 
 
 if __name__ == '__main__':

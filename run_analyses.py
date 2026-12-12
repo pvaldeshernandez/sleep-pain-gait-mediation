@@ -16,14 +16,14 @@ Usage:
   python run_analyses.py --data data.csv --analysis twopart --n-boot 100
 
 Paper analyses:
-  1. twopart   — Two-part mediation: Sleep → Pain → Gait (24 models, indices 0-23)
-  2. standard  — Standard mediation: Pain → Cognition → Gait (15 models, indices 0-14)
-  3. serial    — Serial mediation: Sleep → Pain → Cognition → Gait (120 models, indices 0-119)
+  1. twopart   — Two-part mediation: Sleep → Pain → Gait (8 models, indices 0-7)
+  2. standard  — Standard mediation: Pain → Cognition → Gait (4 models, indices 0-3)
+  3. serial    — Serial mediation: Sleep → Pain → Cognition → Gait (32 models, indices 0-31)
 
 Model index mapping (deterministic, inner-variable-first ordering):
-  twopart:  index = sleep_i * 3 + pain_j                 (8 sleep × 3 pain = 24)
-  standard: index = pain_i * 5 + cog_j                   (3 pain × 5 cog  = 15)
-  serial:   index = sleep_i * 15 + pain_j * 5 + cog_k    (8 × 3 × 5 = 120)
+  twopart:  index = sleep_i * 1 + pain_j                 (8 sleep × 1 pain = 8)
+  standard: index = pain_i * 4 + cog_j                   (1 pain × 4 cog  = 4)
+  serial:   index = sleep_i * 4 + pain_j * 4 + cog_k     (8 × 1 × 4 = 32)
 
 Output:
   With --model:    results/parts/{analysis}_{model:03d}.csv  (one row)
@@ -83,20 +83,16 @@ COLUMN_CONFIG = {
         'C6: Sleep Medication': 'psqi_C6_sleep_medication',
         'C7: Daytime Dysfunction': 'psqi_C7_daytime_dysfunction',
     },
-    'pain_vars': {                           # mediators (M) — zero-inflated, use two-part models
+    'pain_vars': {                           # mediator (M) — zero-inflated, use two-part model
         'WOMAC Pain': 'womac_pain',          # 0-20, many zeros in non-pain sample
-        'GCPS Intensity': 'gcps_intensity',  # 0-100
-        'GCPS Disability': 'gcps_disability',# 0-100
     },
     'cog_vars': {                            # cognitive mediators/moderators (M2 or W)
         'Trail A': 'bp_trail_a',             # seconds (lower = better processing speed)
-        'Trail B': 'bp_trail_b',             # seconds (lower = better; processing speed + set-shifting)
-        'Trail Set-shifting': 'trail_setshifting',         # derived: Trail B − Trail A (executive cost)
-        'Stroop Color-Word': 'bp_stroop_colorword_items',  # items (higher = better)
+        'Trail B': 'bp_trail_b',             # seconds (lower = better; set-shifting/executive function)
+        'Stroop Color-Word': 'bp_stroop_colorword_items',  # items (higher = better inhibitory control)
         'Stroop Interference': 'stroop_interference',      # derived: color − colorword
     },
-    'cog_raw_cols': ['bp_stroop_color_items', 'bp_stroop_colorword_items',  # needed to derive Stroop Interference
-                     'bp_trail_a', 'bp_trail_b'],                            # needed to derive Trail Set-shifting
+    'cog_raw_cols': ['bp_stroop_color_items', 'bp_stroop_colorword_items'],  # needed to derive Stroop Interference
     'sentinel_values': [-88, -99],           # coded as missing in original REDCap export
 }
 
@@ -115,8 +111,6 @@ SCALE_INFO = {
     'C6: Sleep Medication':    (3,   1.0, '1-pt (33%)',   'worse'),
     'C7: Daytime Dysfunction': (3,   1.0, '1-pt (33%)',   'worse'),
     'WOMAC Pain':              (20,  2.0, '2-pt (10%)',   'more'),
-    'GCPS Intensity':          (100, 10.0, '10-pt (10%)', 'more'),
-    'GCPS Disability':         (100, 10.0, '10-pt (10%)', 'more'),
 }
 
 # MCID = Minimal Clinically Important Difference for gait velocity (cm/s).
@@ -158,14 +152,16 @@ def compute_mcid(indirect, x_var):
 # DATA LOADING AND CLEANING
 # ============================================================
 
-def load_and_prepare(data_path):
+def load_and_prepare(data_path, extra_cols=()):
     """Load CSV, derive cognitive composites, clean sentinel values.
+
+    extra_cols: columns outside COLUMN_CONFIG that get the same cleaning (numeric, sentinels as missing),
+    e.g. the paper's pain measure when a sensitivity run replaces it in the configuration.
 
     Steps:
       1. Read CSV into DataFrame
-      2. Derive two cognitive composite scores that aren't in the raw data:
+      2. Derive the cognitive composite score that isn't in the raw data:
          - Stroop Interference: measures inhibitory control (color minus color-word)
-         - Ruff Total Unique: measures figural fluency (sum of 5 trial scores)
       3. Clean all analysis-relevant columns:
          - Force numeric type (coerces non-numeric strings to NaN)
          - Replace sentinel codes (-88 = not applicable, -99 = missing) with NaN
@@ -187,19 +183,6 @@ def load_and_prepare(data_path):
     if 'bp_stroop_color_items' in df.columns and 'bp_stroop_colorword_items' in df.columns:
         df['stroop_interference'] = df['bp_stroop_color_items'] - df['bp_stroop_colorword_items']
 
-    # --- Derive Trail Set-shifting (Trail B − Trail A) ---
-    # The TMT B − A difference score isolates the executive/set-shifting component
-    # of Trail B from its underlying processing-speed component (which Trail A captures).
-    # Higher difference = MORE executive cost of switching = WORSE cognitive flexibility.
-    # See Sánchez-Cubillo et al. (2009) and Arbuthnott & Frank (2000).
-    # Sentinels are replaced with NaN below, so any (-88, -99) inputs propagate as NaN.
-    if 'bp_trail_a' in df.columns and 'bp_trail_b' in df.columns:
-        a_clean = pd.to_numeric(df['bp_trail_a'], errors='coerce')
-        b_clean = pd.to_numeric(df['bp_trail_b'], errors='coerce')
-        a_clean = a_clean.where(~a_clean.isin(COLUMN_CONFIG['sentinel_values']))
-        b_clean = b_clean.where(~b_clean.isin(COLUMN_CONFIG['sentinel_values']))
-        df['trail_setshifting'] = b_clean - a_clean
-
     # --- Clean sentinel values across all analysis columns ---
     # Build the list of every column used in any analysis (outcome, covariates,
     # predictors, mediators, and raw cognitive columns needed to derive composites)
@@ -208,7 +191,7 @@ def load_and_prepare(data_path):
                 list(cfg['sleep_vars'].values()) +
                 list(cfg['pain_vars'].values()) +
                 list(cfg['cog_vars'].values()) +
-                cfg['cog_raw_cols'])
+                cfg['cog_raw_cols'] + list(extra_cols))
     for col in all_cols:
         if col in df.columns:
             # Force numeric: any non-numeric entries (e.g., text notes) become NaN
@@ -513,8 +496,8 @@ def bh_fdr(pvals):
 # Mean (unconditional) indirect effect:
 #   indirect = dE(M)/dX * b1
 #
-# 8 sleep predictors × 3 pain mediators = 24 models.
-# FDR applied separately for PSQI Total (3 tests) vs Components (21 tests).
+# 8 sleep predictors × 1 pain mediator = 8 models.
+# FDR applied separately for PSQI Total (1 test) vs Components (7 tests).
 
 def twopart_mediation_no_mod(x, m, y, cov_m, cov_y):
     """Compute the two-part mediation indirect effect (no moderator).
@@ -572,7 +555,7 @@ def _run_single_twopart_model(model_index, df, n_boot, seed, partsdir):
     """Run a single two-part mediation model and save to parts directory.
 
     Model index mapping: index = sleep_i * 3 + pain_j
-    (8 sleep × 3 pain = 24 models, indices 0-23)
+    (8 sleep × 1 pain = 8 models, indices 0-7)
     """
     cfg = COLUMN_CONFIG
     y_col = cfg['gait_velocity']
@@ -582,8 +565,9 @@ def _run_single_twopart_model(model_index, df, n_boot, seed, partsdir):
     n_alpha = 1000000
 
     # Decode model index to sleep and pain variable indices
-    sleep_i = model_index // 3
-    pain_j = model_index % 3
+    n_pain = len(pain_vars)
+    sleep_i = model_index // n_pain
+    pain_j = model_index % n_pain
     if sleep_i >= len(sleep_vars) or pain_j >= len(pain_vars):
         print(f"  ERROR: model index {model_index} out of range (max {len(sleep_vars)*len(pain_vars)-1})")
         return
@@ -666,9 +650,9 @@ def _run_single_twopart_model(model_index, df, n_boot, seed, partsdir):
 
 
 def run_twopart_mediation(df, partsdir, n_boot, seed, model_index=None):
-    """Analysis 1: Two-part mediation Sleep → Pain → Gait (24 models).
+    """Analysis 1: Two-part mediation Sleep → Pain → Gait (8 models).
 
-    If model_index is given, runs only that model. Otherwise runs all 24 serially.
+    If model_index is given, runs only that model. Otherwise runs all 8 serially.
     Per-model results are written to partsdir as twopart_{index:03d}.csv.
     FDR correction is handled by summarize.py.
     """
@@ -695,7 +679,7 @@ def run_twopart_mediation(df, partsdir, n_boot, seed, model_index=None):
 #   b-path: Y ~ 1 + X + M + Age + Sex    → b1 = effect of M on Y, c' = direct effect
 #   Indirect effect = a1 * b1
 #
-# 3 pain × 5 cognition = 15 models. FDR across all 15.
+# 1 pain × 4 cognition = 4 models. FDR across all 4.
 
 def standard_mediation(x, m, y, cov_m, cov_y):
     """Standard OLS mediation: indirect = a1 * b1.
@@ -802,7 +786,7 @@ def _run_single_standard_model(model_index, df, n_boot, seed, partsdir):
     """Run a single standard mediation model and save to parts directory.
 
     Model index mapping: index = pain_i * n_cog + cog_j
-    (3 pain × n_cog = 3*len(cog_vars) models)
+    (1 pain × 4 cog = 4 models, indices 0-3)
     """
     cfg = COLUMN_CONFIG
     y_col = cfg['gait_velocity']
@@ -843,9 +827,9 @@ def _run_single_standard_model(model_index, df, n_boot, seed, partsdir):
 
 
 def run_standard_mediation(df, partsdir, n_boot, seed, model_index=None):
-    """Analysis 2: Standard OLS mediation — Pain → Cognition → Gait (15 models).
+    """Analysis 2: Standard OLS mediation — Pain → Cognition → Gait (4 models).
 
-    If model_index is given, runs only that model. Otherwise runs all 15 serially.
+    If model_index is given, runs only that model. Otherwise runs all 4 serially.
     Per-model results are written to partsdir as standard_{index:03d}.csv.
     FDR correction is handled by summarize.py.
     """
@@ -886,7 +870,7 @@ def run_standard_mediation(df, partsdir, n_boot, seed, model_index=None):
 #   ind4 = d21 * b2                     (Pain → Cognition → Gait, X-free sub-path)
 #   ind5 = dEdX * d21                   (Sleep → Pain → Cognition, Y-free sub-path)
 #
-# 8 sleep × 3 pain × 5 cog = 120 models.
+# 8 sleep × 1 pain × 4 cog = 32 models.
 
 def serial_mediation(x, m1, m2, y, cov_pain, cov_cog, cov_y):
     """Two-part for M1 (pain) + OLS for M2 (cognition) serial mediation.
@@ -955,8 +939,8 @@ def serial_mediation(x, m1, m2, y, cov_pain, cov_cog, cov_y):
 def _run_single_serial_model(model_index, df, n_boot, seed, partsdir):
     """Run a single serial mediation model and save to parts directory.
 
-    Model index mapping: index = sleep_i * 15 + pain_j * 5 + cog_k
-    (8 sleep × 3 pain × 5 cog = 120 models, indices 0-119)
+    Model index mapping: index = sleep_i * (n_pain*n_cog) + pain_j * n_cog + cog_k
+    (8 sleep × 1 pain × 4 cog = 32 models, indices 0-31)
 
     Seed handling: seed = base_seed + sleep_i * 7 (matches original SLURM workers).
     """
@@ -1102,9 +1086,9 @@ def _run_single_serial_model(model_index, df, n_boot, seed, partsdir):
 
 
 def run_serial_mediation(df, partsdir, n_boot, seed, model_index=None):
-    """Analysis 3: Serial mediation — Sleep → Pain → Cognition → Gait (120 models).
+    """Analysis 3: Serial mediation — Sleep → Pain → Cognition → Gait (32 models).
 
-    If model_index is given, runs only that model. Otherwise runs all 120 serially.
+    If model_index is given, runs only that model. Otherwise runs all 32 serially.
     Per-model results are written to partsdir as serial_{index:03d}.csv.
     FDR correction is handled by summarize.py.
 
@@ -1139,9 +1123,9 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Analyses:
-  twopart   Two-part mediation: Sleep -> Pain -> Gait (24 models, 0-23)
-  standard  Standard mediation: Pain -> Cognition -> Gait (15 models, 0-14)
-  serial    Serial mediation: Sleep -> Pain -> Cognition -> Gait (120 models, 0-119)
+  twopart   Two-part mediation: Sleep -> Pain -> Gait (8 models, 0-7)
+  standard  Standard mediation: Pain -> Cognition -> Gait (4 models, 0-3)
+  serial    Serial mediation: Sleep -> Pain -> Cognition -> Gait (32 models, 0-31)
 
 Use --model to run a single model index (for SLURM array jobs).
 Use summarize.py afterward to combine results, apply FDR, and generate the Word table.

@@ -1,9 +1,10 @@
 name: spg
 dependencies:
-  - python=3.13
+  - python=3.10
   - numpy
   - scipy
   - pandas
+  - matplotlib
   - tqdm
   - pip:
     - python-docx

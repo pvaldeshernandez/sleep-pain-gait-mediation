@@ -1,0 +1,357 @@
+analysis,model,sleep,cognition,path,N,covariate,r2_with_outcome,r2_with_term
+twopart,0,PSQI Total,,b1: pain -> gait,113,demo_age,0.011677119826039173,0.021320380161886816
+twopart,0,PSQI Total,,b1: pain -> gait,113,demo_gender,0.012423241338863477,0.002195592592498979
+twopart,0,PSQI Total,,b1: pain -> gait,113,bdi_nosleep,0.014131845325358633,0.01952356590056848
+twopart,0,PSQI Total,,b1: pain -> gait,113,stai_t,0.0037600487289207282,0.03872960346641043
+twopart,1,C1: Sleep Quality,,b1: pain -> gait,114,demo_age,0.01246170792181618,0.030373630775344055
+twopart,1,C1: Sleep Quality,,b1: pain -> gait,114,demo_gender,0.013407327121520226,0.00031866077036022983
+twopart,1,C1: Sleep Quality,,b1: pain -> gait,114,bdi_nosleep,0.013667542076826576,0.029771534682450133
+twopart,1,C1: Sleep Quality,,b1: pain -> gait,114,stai_t,0.00326565547716411,0.02588098684049623
+twopart,2,C2: Sleep Latency,,b1: pain -> gait,114,demo_age,0.009858509532364926,0.008710442395946956
+twopart,2,C2: Sleep Latency,,b1: pain -> gait,114,demo_gender,0.010831664698621887,0.0016054732330651725
+twopart,2,C2: Sleep Latency,,b1: pain -> gait,114,bdi_nosleep,0.014672265477011557,0.04266919393704171
+twopart,2,C2: Sleep Latency,,b1: pain -> gait,114,stai_t,0.0029497257273775703,0.017383496815282208
+twopart,3,C3: Sleep Duration,,b1: pain -> gait,114,demo_age,0.007200834627922592,0.020092004382187174
+twopart,3,C3: Sleep Duration,,b1: pain -> gait,114,demo_gender,0.015601130776189485,2.544678154905489e-06
+twopart,3,C3: Sleep Duration,,b1: pain -> gait,114,bdi_nosleep,0.018710908011239164,0.051243674876869906
+twopart,3,C3: Sleep Duration,,b1: pain -> gait,114,stai_t,0.001603154771017542,0.017675473296661366
+twopart,4,C4: Sleep Efficiency,,b1: pain -> gait,114,demo_age,0.008911681034605896,0.012904070476225956
+twopart,4,C4: Sleep Efficiency,,b1: pain -> gait,114,demo_gender,0.016587252767923333,7.82326438865356e-06
+twopart,4,C4: Sleep Efficiency,,b1: pain -> gait,114,bdi_nosleep,0.01721028125183762,0.06012050941845161
+twopart,4,C4: Sleep Efficiency,,b1: pain -> gait,114,stai_t,0.0015737922808335696,0.015276766100413198
+twopart,5,C5: Sleep Disturbances,,b1: pain -> gait,116,demo_age,0.009043147076709447,0.0073797328448274085
+twopart,5,C5: Sleep Disturbances,,b1: pain -> gait,116,demo_gender,0.01843350519602716,0.000620557400947285
+twopart,5,C5: Sleep Disturbances,,b1: pain -> gait,116,bdi_nosleep,0.016761112339531963,0.049423795894350905
+twopart,5,C5: Sleep Disturbances,,b1: pain -> gait,116,stai_t,0.0039252572794049355,0.02239351616894098
+twopart,6,C6: Sleep Medication,,b1: pain -> gait,113,demo_age,0.00977101164593855,0.007577091187022355
+twopart,6,C6: Sleep Medication,,b1: pain -> gait,113,demo_gender,0.014349571441608757,4.590617381922677e-05
+twopart,6,C6: Sleep Medication,,b1: pain -> gait,113,bdi_nosleep,0.016023884149877984,0.0446529024056782
+twopart,6,C6: Sleep Medication,,b1: pain -> gait,113,stai_t,0.0034277625285575202,0.018540427717354698
+twopart,7,C7: Daytime Dysfunction,,b1: pain -> gait,114,demo_age,0.01257749588096412,0.015023744410116115
+twopart,7,C7: Daytime Dysfunction,,b1: pain -> gait,114,demo_gender,0.01670019120143096,0.0005094243793088278
+twopart,7,C7: Daytime Dysfunction,,b1: pain -> gait,114,bdi_nosleep,0.007881791729298192,0.026206570646281277
+twopart,7,C7: Daytime Dysfunction,,b1: pain -> gait,114,stai_t,0.005380509815050159,0.02494475029462419
+serial,0,PSQI Total,Trail A,d21: pain -> cognition,105,demo_age,0.10140648942921035,0.008417418933296148
+serial,0,PSQI Total,Trail A,d21: pain -> cognition,105,demo_gender,0.019869112202970943,0.005265650682345916
+serial,0,PSQI Total,Trail A,d21: pain -> cognition,105,demo_education,0.008083915316138468,0.07554514321787002
+serial,0,PSQI Total,Trail A,d21: pain -> cognition,105,bdi_nosleep,0.0036432608765973023,0.005852138029727382
+serial,0,PSQI Total,Trail A,d21: pain -> cognition,105,stai_t,0.014341010807074115,0.032182608362943316
+serial,0,PSQI Total,Trail A,b2: cognition -> gait,105,demo_age,0.0012896491851049365,0.09916099457701992
+serial,0,PSQI Total,Trail A,b2: cognition -> gait,105,demo_gender,0.027126696359654732,0.01965326729714046
+serial,0,PSQI Total,Trail A,b2: cognition -> gait,105,bdi_nosleep,0.02895171000701111,0.002945523740821979
+serial,0,PSQI Total,Trail A,b2: cognition -> gait,105,stai_t,0.0009428841875231629,0.017572912360738043
+serial,1,PSQI Total,Trail B,d21: pain -> cognition,105,demo_age,0.08907077073083738,0.008417418933296148
+serial,1,PSQI Total,Trail B,d21: pain -> cognition,105,demo_gender,0.01050758953347907,0.005265650682345916
+serial,1,PSQI Total,Trail B,d21: pain -> cognition,105,demo_education,0.07627806723604275,0.07554514321787002
+serial,1,PSQI Total,Trail B,d21: pain -> cognition,105,bdi_nosleep,0.0021372457735098285,0.005852138029727382
+serial,1,PSQI Total,Trail B,d21: pain -> cognition,105,stai_t,0.011219184232227581,0.032182608362943316
+serial,1,PSQI Total,Trail B,b2: cognition -> gait,105,demo_age,0.012147334146629022,0.07834461299229796
+serial,1,PSQI Total,Trail B,b2: cognition -> gait,105,demo_gender,0.01565324682285374,0.00958616765741752
+serial,1,PSQI Total,Trail B,b2: cognition -> gait,105,bdi_nosleep,0.02110418854624369,0.003956886951951594
+serial,1,PSQI Total,Trail B,b2: cognition -> gait,105,stai_t,0.0035613667238479124,0.01966565807031358
+serial,2,PSQI Total,Stroop Color-Word,d21: pain -> cognition,104,demo_age,0.07967543658309531,0.01414476798400649
+serial,2,PSQI Total,Stroop Color-Word,d21: pain -> cognition,104,demo_gender,0.004673854421285021,0.001609498688659712
+serial,2,PSQI Total,Stroop Color-Word,d21: pain -> cognition,104,demo_education,0.009101563056126506,0.06633396378456331
+serial,2,PSQI Total,Stroop Color-Word,d21: pain -> cognition,104,bdi_nosleep,0.007511036479863211,0.006608366202043151
+serial,2,PSQI Total,Stroop Color-Word,d21: pain -> cognition,104,stai_t,0.0026232278128903034,0.0335717871334873
+serial,2,PSQI Total,Stroop Color-Word,b2: cognition -> gait,104,demo_age,0.004591990371700828,0.07749367050473822
+serial,2,PSQI Total,Stroop Color-Word,b2: cognition -> gait,104,demo_gender,0.010883699902969514,0.004906053825060419
+serial,2,PSQI Total,Stroop Color-Word,b2: cognition -> gait,104,bdi_nosleep,0.019683710808446372,0.008848478296304276
+serial,2,PSQI Total,Stroop Color-Word,b2: cognition -> gait,104,stai_t,0.005771620211188212,0.0013888877840007327
+serial,3,PSQI Total,Stroop Interference,d21: pain -> cognition,104,demo_age,0.010358892306029129,0.01414476798400649
+serial,3,PSQI Total,Stroop Interference,d21: pain -> cognition,104,demo_gender,0.0031132184528849527,0.001609498688659712
+serial,3,PSQI Total,Stroop Interference,d21: pain -> cognition,104,demo_education,0.05707642847571341,0.06633396378456331
+serial,3,PSQI Total,Stroop Interference,d21: pain -> cognition,104,bdi_nosleep,0.0032944975262324152,0.006608366202043151
+serial,3,PSQI Total,Stroop Interference,d21: pain -> cognition,104,stai_t,0.0006484435617505211,0.0335717871334873
+serial,3,PSQI Total,Stroop Interference,b2: cognition -> gait,104,demo_age,0.009551116871045344,0.011420093981042398
+serial,3,PSQI Total,Stroop Interference,b2: cognition -> gait,104,demo_gender,0.011594950758310029,0.0024245633823637364
+serial,3,PSQI Total,Stroop Interference,b2: cognition -> gait,104,bdi_nosleep,0.027250197757306742,0.005603965525192068
+serial,3,PSQI Total,Stroop Interference,b2: cognition -> gait,104,stai_t,0.006275663122785428,0.0036948083020263596
+serial,4,C1: Sleep Quality,Trail A,d21: pain -> cognition,106,demo_age,0.09395528541860426,0.025324890219856563
+serial,4,C1: Sleep Quality,Trail A,d21: pain -> cognition,106,demo_gender,0.015222091250144976,0.002460026383489316
+serial,4,C1: Sleep Quality,Trail A,d21: pain -> cognition,106,demo_education,0.009557298732889258,0.10043825304234738
+serial,4,C1: Sleep Quality,Trail A,d21: pain -> cognition,106,bdi_nosleep,0.002827923618533183,0.012286029758696288
+serial,4,C1: Sleep Quality,Trail A,d21: pain -> cognition,106,stai_t,0.007817822370763523,0.022477726583438874
+serial,4,C1: Sleep Quality,Trail A,b2: cognition -> gait,106,demo_age,0.002420894070147034,0.08872120299618114
+serial,4,C1: Sleep Quality,Trail A,b2: cognition -> gait,106,demo_gender,0.025549103790100506,0.014529750270710452
+serial,4,C1: Sleep Quality,Trail A,b2: cognition -> gait,106,bdi_nosleep,0.025437146177595356,0.00192680255604964
+serial,4,C1: Sleep Quality,Trail A,b2: cognition -> gait,106,stai_t,0.0019661796965892413,0.009657016188180743
+serial,5,C1: Sleep Quality,Trail B,d21: pain -> cognition,106,demo_age,0.0820528268210237,0.025324890219856563
+serial,5,C1: Sleep Quality,Trail B,d21: pain -> cognition,106,demo_gender,0.008535784939097646,0.002460026383489316
+serial,5,C1: Sleep Quality,Trail B,d21: pain -> cognition,106,demo_education,0.07558311361932739,0.10043825304234738
+serial,5,C1: Sleep Quality,Trail B,d21: pain -> cognition,106,bdi_nosleep,0.0028940055919821385,0.012286029758696288
+serial,5,C1: Sleep Quality,Trail B,d21: pain -> cognition,106,stai_t,0.008006800936948368,0.022477726583438874
+serial,5,C1: Sleep Quality,Trail B,b2: cognition -> gait,106,demo_age,0.014141242206775581,0.0634795564879291
+serial,5,C1: Sleep Quality,Trail B,b2: cognition -> gait,106,demo_gender,0.015684124461281746,0.00678427950312355
+serial,5,C1: Sleep Quality,Trail B,b2: cognition -> gait,106,bdi_nosleep,0.018647535221682925,0.006075808617013395
+serial,5,C1: Sleep Quality,Trail B,b2: cognition -> gait,106,stai_t,0.004084479912681362,0.013009589967251307
+serial,6,C1: Sleep Quality,Stroop Color-Word,d21: pain -> cognition,105,demo_age,0.047278684311234054,0.035542045063810736
+serial,6,C1: Sleep Quality,Stroop Color-Word,d21: pain -> cognition,105,demo_gender,0.005273683567241277,0.00019441663244843923
+serial,6,C1: Sleep Quality,Stroop Color-Word,d21: pain -> cognition,105,demo_education,0.006000545070660404,0.09485472306197318
+serial,6,C1: Sleep Quality,Stroop Color-Word,d21: pain -> cognition,105,bdi_nosleep,0.002958267548238812,0.01431149850353934
+serial,6,C1: Sleep Quality,Stroop Color-Word,d21: pain -> cognition,105,stai_t,0.005456297859802007,0.022472485226558474
+serial,6,C1: Sleep Quality,Stroop Color-Word,b2: cognition -> gait,105,demo_age,0.006408055759932517,0.04400615909430572
+serial,6,C1: Sleep Quality,Stroop Color-Word,b2: cognition -> gait,105,demo_gender,0.01097265932901932,0.005698781552356858
+serial,6,C1: Sleep Quality,Stroop Color-Word,b2: cognition -> gait,105,bdi_nosleep,0.01942560255336831,0.004023052252575415
+serial,6,C1: Sleep Quality,Stroop Color-Word,b2: cognition -> gait,105,stai_t,0.006782342925621615,0.0043065973855475
+serial,7,C1: Sleep Quality,Stroop Interference,d21: pain -> cognition,105,demo_age,0.014829799069856316,0.035542045063810736
+serial,7,C1: Sleep Quality,Stroop Interference,d21: pain -> cognition,105,demo_gender,0.002904341180525313,0.00019441663244843923
+serial,7,C1: Sleep Quality,Stroop Interference,d21: pain -> cognition,105,demo_education,0.047729817596823404,0.09485472306197318
+serial,7,C1: Sleep Quality,Stroop Interference,d21: pain -> cognition,105,bdi_nosleep,0.004453954659311663,0.01431149850353934
+serial,7,C1: Sleep Quality,Stroop Interference,d21: pain -> cognition,105,stai_t,0.0004164017775884295,0.022472485226558474
+serial,7,C1: Sleep Quality,Stroop Interference,b2: cognition -> gait,105,demo_age,0.008676577513752667,0.020898610980767736
+serial,7,C1: Sleep Quality,Stroop Interference,b2: cognition -> gait,105,demo_gender,0.012139659981423906,0.0019399844716222333
+serial,7,C1: Sleep Quality,Stroop Interference,b2: cognition -> gait,105,bdi_nosleep,0.026010005482257428,0.008173328269092324
+serial,7,C1: Sleep Quality,Stroop Interference,b2: cognition -> gait,105,stai_t,0.0061454101114298675,0.0019396044913189835
+serial,8,C2: Sleep Latency,Trail A,d21: pain -> cognition,106,demo_age,0.09358964193326617,0.0025028164065448656
+serial,8,C2: Sleep Latency,Trail A,d21: pain -> cognition,106,demo_gender,0.016626961245549226,0.005498301695031924
+serial,8,C2: Sleep Latency,Trail A,d21: pain -> cognition,106,demo_education,0.00909782089247308,0.0812753149907686
+serial,8,C2: Sleep Latency,Trail A,d21: pain -> cognition,106,bdi_nosleep,0.002595676126973141,0.023971821326067608
+serial,8,C2: Sleep Latency,Trail A,d21: pain -> cognition,106,stai_t,0.00754252684999497,0.016412681806283223
+serial,8,C2: Sleep Latency,Trail A,b2: cognition -> gait,106,demo_age,0.0012975374274996879,0.09174415785057603
+serial,8,C2: Sleep Latency,Trail A,b2: cognition -> gait,106,demo_gender,0.02274062512976081,0.015947030196029072
+serial,8,C2: Sleep Latency,Trail A,b2: cognition -> gait,106,bdi_nosleep,0.027480612878478625,0.00210176571271249
+serial,8,C2: Sleep Latency,Trail A,b2: cognition -> gait,106,stai_t,0.0017859280641178562,0.009950177488937288
+serial,9,C2: Sleep Latency,Trail B,d21: pain -> cognition,106,demo_age,0.0867376005015983,0.0025028164065448656
+serial,9,C2: Sleep Latency,Trail B,d21: pain -> cognition,106,demo_gender,0.006406325587718903,0.005498301695031924
+serial,9,C2: Sleep Latency,Trail B,d21: pain -> cognition,106,demo_education,0.0732275316782666,0.0812753149907686
+serial,9,C2: Sleep Latency,Trail B,d21: pain -> cognition,106,bdi_nosleep,0.004731841427198224,0.023971821326067608
+serial,9,C2: Sleep Latency,Trail B,d21: pain -> cognition,106,stai_t,0.006841241430878286,0.016412681806283223
+serial,9,C2: Sleep Latency,Trail B,b2: cognition -> gait,106,demo_age,0.01089448167037646,0.07794031054782762
+serial,9,C2: Sleep Latency,Trail B,b2: cognition -> gait,106,demo_gender,0.013167830108660798,0.005038469019346826
+serial,9,C2: Sleep Latency,Trail B,b2: cognition -> gait,106,bdi_nosleep,0.020139167719719703,0.006443475667964505
+serial,9,C2: Sleep Latency,Trail B,b2: cognition -> gait,106,stai_t,0.0038228117032954993,0.013424274242434966
+serial,10,C2: Sleep Latency,Stroop Color-Word,d21: pain -> cognition,105,demo_age,0.0874403255438367,0.005722995467017771
+serial,10,C2: Sleep Latency,Stroop Color-Word,d21: pain -> cognition,105,demo_gender,0.006915222373979615,0.0020715012750070505
+serial,10,C2: Sleep Latency,Stroop Color-Word,d21: pain -> cognition,105,demo_education,0.011838727342065983,0.07356301272585934
+serial,10,C2: Sleep Latency,Stroop Color-Word,d21: pain -> cognition,105,bdi_nosleep,0.0007956757423172173,0.026735958037622964
+serial,10,C2: Sleep Latency,Stroop Color-Word,d21: pain -> cognition,105,stai_t,0.0033971324637997037,0.01645944830440387
+serial,10,C2: Sleep Latency,Stroop Color-Word,b2: cognition -> gait,105,demo_age,0.003840479460163385,0.08519692413384865
+serial,10,C2: Sleep Latency,Stroop Color-Word,b2: cognition -> gait,105,demo_gender,0.008675886125434367,0.0076246821699685555
+serial,10,C2: Sleep Latency,Stroop Color-Word,b2: cognition -> gait,105,bdi_nosleep,0.021189550154481204,0.0012576656122253334
+serial,10,C2: Sleep Latency,Stroop Color-Word,b2: cognition -> gait,105,stai_t,0.006402791841753831,0.001847666729762169
+serial,11,C2: Sleep Latency,Stroop Interference,d21: pain -> cognition,105,demo_age,0.00950481690539981,0.005722995467017771
+serial,11,C2: Sleep Latency,Stroop Interference,d21: pain -> cognition,105,demo_gender,0.002933893745130768,0.0020715012750070505
+serial,11,C2: Sleep Latency,Stroop Interference,d21: pain -> cognition,105,demo_education,0.05776659198112277,0.07356301272585934
+serial,11,C2: Sleep Latency,Stroop Interference,d21: pain -> cognition,105,bdi_nosleep,0.002453528174837198,0.026735958037622964
+serial,11,C2: Sleep Latency,Stroop Interference,d21: pain -> cognition,105,stai_t,0.0009388898618598282,0.01645944830440387
+serial,11,C2: Sleep Latency,Stroop Interference,b2: cognition -> gait,105,demo_age,0.00952456924629444,0.010080199472181304
+serial,11,C2: Sleep Latency,Stroop Interference,b2: cognition -> gait,105,demo_gender,0.01017011930801224,0.0018012976763909355
+serial,11,C2: Sleep Latency,Stroop Interference,b2: cognition -> gait,105,bdi_nosleep,0.025462295581477952,0.004146976029412643
+serial,11,C2: Sleep Latency,Stroop Interference,b2: cognition -> gait,105,stai_t,0.006774824894606327,0.004147810907370679
+serial,12,C3: Sleep Duration,Trail A,d21: pain -> cognition,106,demo_age,0.0823289163456046,0.00845555591009235
+serial,12,C3: Sleep Duration,Trail A,d21: pain -> cognition,106,demo_gender,0.013345830479502899,0.0005419957584000987
+serial,12,C3: Sleep Duration,Trail A,d21: pain -> cognition,106,demo_education,0.009698792811041287,0.06289952276721272
+serial,12,C3: Sleep Duration,Trail A,d21: pain -> cognition,106,bdi_nosleep,0.0009002782267125543,0.035425977895822046
+serial,12,C3: Sleep Duration,Trail A,d21: pain -> cognition,106,stai_t,0.0058571497149033595,0.013506204432134261
+serial,12,C3: Sleep Duration,Trail A,b2: cognition -> gait,106,demo_age,0.0005354267982774383,0.08086858461690802
+serial,12,C3: Sleep Duration,Trail A,b2: cognition -> gait,106,demo_gender,0.028213634830744013,0.01330303223433545
+serial,12,C3: Sleep Duration,Trail A,b2: cognition -> gait,106,bdi_nosleep,0.03423327872851439,0.000737024866794141
+serial,12,C3: Sleep Duration,Trail A,b2: cognition -> gait,106,stai_t,0.0011835373821791704,0.008343164568142554
+serial,13,C3: Sleep Duration,Trail B,d21: pain -> cognition,106,demo_age,0.10102579668980169,0.00845555591009235
+serial,13,C3: Sleep Duration,Trail B,d21: pain -> cognition,106,demo_gender,0.009310791811163151,0.0005419957584000987
+serial,13,C3: Sleep Duration,Trail B,d21: pain -> cognition,106,demo_education,0.0717867003580263,0.06289952276721272
+serial,13,C3: Sleep Duration,Trail B,d21: pain -> cognition,106,bdi_nosleep,0.00235243994660036,0.035425977895822046
+serial,13,C3: Sleep Duration,Trail B,d21: pain -> cognition,106,stai_t,0.009020490929698522,0.013506204432134261
+serial,13,C3: Sleep Duration,Trail B,b2: cognition -> gait,106,demo_age,0.005617693493763848,0.09235054448976808
+serial,13,C3: Sleep Duration,Trail B,b2: cognition -> gait,106,demo_gender,0.01939609495439076,0.00883678216735716
+serial,13,C3: Sleep Duration,Trail B,b2: cognition -> gait,106,bdi_nosleep,0.027957807736381984,0.0029308091238373296
+serial,13,C3: Sleep Duration,Trail B,b2: cognition -> gait,106,stai_t,0.0022401171651667763,0.017228303486719554
+serial,14,C3: Sleep Duration,Stroop Color-Word,d21: pain -> cognition,105,demo_age,0.07022902877094123,0.013554381945977656
+serial,14,C3: Sleep Duration,Stroop Color-Word,d21: pain -> cognition,105,demo_gender,0.003580820797909499,7.372115945554571e-05
+serial,14,C3: Sleep Duration,Stroop Color-Word,d21: pain -> cognition,105,demo_education,0.017682161063407798,0.05546159633241742
+serial,14,C3: Sleep Duration,Stroop Color-Word,d21: pain -> cognition,105,bdi_nosleep,0.0003764100936227201,0.04001272995942637
+serial,14,C3: Sleep Duration,Stroop Color-Word,d21: pain -> cognition,105,stai_t,0.002977607437988773,0.013998314211713015
+serial,14,C3: Sleep Duration,Stroop Color-Word,b2: cognition -> gait,105,demo_age,0.0021188312978296124,0.06830219077073374
+serial,14,C3: Sleep Duration,Stroop Color-Word,b2: cognition -> gait,105,demo_gender,0.01257641338855881,0.003851347808503373
+serial,14,C3: Sleep Duration,Stroop Color-Word,b2: cognition -> gait,105,bdi_nosleep,0.028891050847870834,0.0006329884576642988
+serial,14,C3: Sleep Duration,Stroop Color-Word,b2: cognition -> gait,105,stai_t,0.004874192295088398,0.0011629200403647896
+serial,15,C3: Sleep Duration,Stroop Interference,d21: pain -> cognition,105,demo_age,0.0118963706640454,0.013554381945977656
+serial,15,C3: Sleep Duration,Stroop Interference,d21: pain -> cognition,105,demo_gender,0.0035961080720475183,7.372115945554571e-05
+serial,15,C3: Sleep Duration,Stroop Interference,d21: pain -> cognition,105,demo_education,0.06180124647776196,0.05546159633241742
+serial,15,C3: Sleep Duration,Stroop Interference,d21: pain -> cognition,105,bdi_nosleep,0.002673828064738807,0.04001272995942637
+serial,15,C3: Sleep Duration,Stroop Interference,d21: pain -> cognition,105,stai_t,0.0008906865677294562,0.013998314211713015
+serial,15,C3: Sleep Duration,Stroop Interference,b2: cognition -> gait,105,demo_age,0.004461949024392905,0.011824075826522219
+serial,15,C3: Sleep Duration,Stroop Interference,b2: cognition -> gait,105,demo_gender,0.012687388109405447,0.0028072964230597217
+serial,15,C3: Sleep Duration,Stroop Interference,b2: cognition -> gait,105,bdi_nosleep,0.033347529067361104,0.0037389732016785368
+serial,15,C3: Sleep Duration,Stroop Interference,b2: cognition -> gait,105,stai_t,0.005759353966074706,0.004596860930571775
+serial,16,C4: Sleep Efficiency,Trail A,d21: pain -> cognition,106,demo_age,0.10461631869001413,0.004439178168451258
+serial,16,C4: Sleep Efficiency,Trail A,d21: pain -> cognition,106,demo_gender,0.020049477740633065,0.0003712568001131235
+serial,16,C4: Sleep Efficiency,Trail A,d21: pain -> cognition,106,demo_education,0.0062978462968919045,0.07017792710949411
+serial,16,C4: Sleep Efficiency,Trail A,d21: pain -> cognition,106,bdi_nosleep,0.0021988640932487334,0.042654514586263806
+serial,16,C4: Sleep Efficiency,Trail A,d21: pain -> cognition,106,stai_t,0.010085310174842349,0.012185727777193591
+serial,16,C4: Sleep Efficiency,Trail A,b2: cognition -> gait,106,demo_age,0.00037425144501018217,0.10315197958575001
+serial,16,C4: Sleep Efficiency,Trail A,b2: cognition -> gait,106,demo_gender,0.0340131267521594,0.020184359630806815
+serial,16,C4: Sleep Efficiency,Trail A,b2: cognition -> gait,106,bdi_nosleep,0.03272649197139603,0.0019518592163515498
+serial,16,C4: Sleep Efficiency,Trail A,b2: cognition -> gait,106,stai_t,0.0004529029326958594,0.012780255761762704
+serial,17,C4: Sleep Efficiency,Trail B,d21: pain -> cognition,106,demo_age,0.08343467786150693,0.004439178168451258
+serial,17,C4: Sleep Efficiency,Trail B,d21: pain -> cognition,106,demo_gender,0.006983766488123791,0.0003712568001131235
+serial,17,C4: Sleep Efficiency,Trail B,d21: pain -> cognition,106,demo_education,0.07696928633360985,0.07017792710949411
+serial,17,C4: Sleep Efficiency,Trail B,d21: pain -> cognition,106,bdi_nosleep,0.0042058946169179654,0.042654514586263806
+serial,17,C4: Sleep Efficiency,Trail B,d21: pain -> cognition,106,stai_t,0.006617982198456842,0.012185727777193591
+serial,17,C4: Sleep Efficiency,Trail B,b2: cognition -> gait,106,demo_age,0.01041890433586039,0.07467202187201609
+serial,17,C4: Sleep Efficiency,Trail B,b2: cognition -> gait,106,demo_gender,0.019664101834110787,0.006978810333959919
+serial,17,C4: Sleep Efficiency,Trail B,b2: cognition -> gait,106,bdi_nosleep,0.024394570550156015,0.005093780538561099
+serial,17,C4: Sleep Efficiency,Trail B,b2: cognition -> gait,106,stai_t,0.002292513205649613,0.01450377556262602
+serial,18,C4: Sleep Efficiency,Stroop Color-Word,d21: pain -> cognition,105,demo_age,0.07882814880564536,0.008222610599385229
+serial,18,C4: Sleep Efficiency,Stroop Color-Word,d21: pain -> cognition,105,demo_gender,0.006931895870925466,2.2694949968009255e-05
+serial,18,C4: Sleep Efficiency,Stroop Color-Word,d21: pain -> cognition,105,demo_education,0.018464390839929852,0.06189351186166394
+serial,18,C4: Sleep Efficiency,Stroop Color-Word,d21: pain -> cognition,105,bdi_nosleep,0.00014896767423881665,0.046759635491466285
+serial,18,C4: Sleep Efficiency,Stroop Color-Word,d21: pain -> cognition,105,stai_t,0.004888378468323615,0.013528346954113216
+serial,18,C4: Sleep Efficiency,Stroop Color-Word,b2: cognition -> gait,105,demo_age,0.004288716897151165,0.07606815580788266
+serial,18,C4: Sleep Efficiency,Stroop Color-Word,b2: cognition -> gait,105,demo_gender,0.013390260180259577,0.007018816963320973
+serial,18,C4: Sleep Efficiency,Stroop Color-Word,b2: cognition -> gait,105,bdi_nosleep,0.0252101182451449,0.0003550040685501443
+serial,18,C4: Sleep Efficiency,Stroop Color-Word,b2: cognition -> gait,105,stai_t,0.004525200787052499,0.0023405775486842776
+serial,19,C4: Sleep Efficiency,Stroop Interference,d21: pain -> cognition,105,demo_age,0.010893765284494553,0.008222610599385229
+serial,19,C4: Sleep Efficiency,Stroop Interference,d21: pain -> cognition,105,demo_gender,0.002342209458703319,2.2694949968009255e-05
+serial,19,C4: Sleep Efficiency,Stroop Interference,d21: pain -> cognition,105,demo_education,0.06219276530575512,0.06189351186166394
+serial,19,C4: Sleep Efficiency,Stroop Interference,d21: pain -> cognition,105,bdi_nosleep,0.0023128676673902977,0.046759635491466285
+serial,19,C4: Sleep Efficiency,Stroop Interference,d21: pain -> cognition,105,stai_t,0.0005164555499138912,0.013528346954113216
+serial,19,C4: Sleep Efficiency,Stroop Interference,b2: cognition -> gait,105,demo_age,0.008430406367395454,0.0113342901493208
+serial,19,C4: Sleep Efficiency,Stroop Interference,b2: cognition -> gait,105,demo_gender,0.014689194975536857,0.0019802383254476784
+serial,19,C4: Sleep Efficiency,Stroop Interference,b2: cognition -> gait,105,bdi_nosleep,0.028888424436816718,0.0034746110316336266
+serial,19,C4: Sleep Efficiency,Stroop Interference,b2: cognition -> gait,105,stai_t,0.004894675459534146,0.003889357034027682
+serial,20,C5: Sleep Disturbances,Trail A,d21: pain -> cognition,108,demo_age,0.08608396197415395,0.0017266222607423588
+serial,20,C5: Sleep Disturbances,Trail A,d21: pain -> cognition,108,demo_gender,0.011429539903036592,4.9024321240119516e-06
+serial,20,C5: Sleep Disturbances,Trail A,d21: pain -> cognition,108,demo_education,0.011306928050407446,0.08229823642248597
+serial,20,C5: Sleep Disturbances,Trail A,d21: pain -> cognition,108,bdi_nosleep,0.0038775352114074277,0.029670981744345404
+serial,20,C5: Sleep Disturbances,Trail A,d21: pain -> cognition,108,stai_t,0.009692566464582024,0.01819419379690805
+serial,20,C5: Sleep Disturbances,Trail A,b2: cognition -> gait,108,demo_age,0.0012410070436995179,0.08520350372866645
+serial,20,C5: Sleep Disturbances,Trail A,b2: cognition -> gait,108,demo_gender,0.031760721025186484,0.01153109285303456
+serial,20,C5: Sleep Disturbances,Trail A,b2: cognition -> gait,108,bdi_nosleep,0.03365362926369052,0.00294148256275771
+serial,20,C5: Sleep Disturbances,Trail A,b2: cognition -> gait,108,stai_t,0.001527376301159923,0.012404193074700788
+serial,21,C5: Sleep Disturbances,Trail B,d21: pain -> cognition,108,demo_age,0.08210932260701514,0.0017266222607423588
+serial,21,C5: Sleep Disturbances,Trail B,d21: pain -> cognition,108,demo_gender,0.007212873075000257,4.9024321240119516e-06
+serial,21,C5: Sleep Disturbances,Trail B,d21: pain -> cognition,108,demo_education,0.08299874939200509,0.08229823642248597
+serial,21,C5: Sleep Disturbances,Trail B,d21: pain -> cognition,108,bdi_nosleep,0.002775779720678025,0.029670981744345404
+serial,21,C5: Sleep Disturbances,Trail B,d21: pain -> cognition,108,stai_t,0.008693363096712096,0.01819419379690805
+serial,21,C5: Sleep Disturbances,Trail B,b2: cognition -> gait,108,demo_age,0.010860613348855207,0.07583685722382433
+serial,21,C5: Sleep Disturbances,Trail B,b2: cognition -> gait,108,demo_gender,0.021032637154938024,0.007101281208924956
+serial,21,C5: Sleep Disturbances,Trail B,b2: cognition -> gait,108,bdi_nosleep,0.0242846355597151,0.005163601170428998
+serial,21,C5: Sleep Disturbances,Trail B,b2: cognition -> gait,108,stai_t,0.003953537502749174,0.01550234890946033
+serial,22,C5: Sleep Disturbances,Stroop Color-Word,d21: pain -> cognition,107,demo_age,0.08429111219728264,0.004379980158081125
+serial,22,C5: Sleep Disturbances,Stroop Color-Word,d21: pain -> cognition,107,demo_gender,0.0028261252634844305,0.0012093572142962174
+serial,22,C5: Sleep Disturbances,Stroop Color-Word,d21: pain -> cognition,107,demo_education,0.01877645674111033,0.07666175562337503
+serial,22,C5: Sleep Disturbances,Stroop Color-Word,d21: pain -> cognition,107,bdi_nosleep,3.953788661174631e-05,0.031593014221877304
+serial,22,C5: Sleep Disturbances,Stroop Color-Word,d21: pain -> cognition,107,stai_t,0.0025711578551287644,0.0187945331119095
+serial,22,C5: Sleep Disturbances,Stroop Color-Word,b2: cognition -> gait,107,demo_age,0.0050812471221744985,0.082603094899801
+serial,22,C5: Sleep Disturbances,Stroop Color-Word,b2: cognition -> gait,107,demo_gender,0.014740939022273476,0.002862110220589132
+serial,22,C5: Sleep Disturbances,Stroop Color-Word,b2: cognition -> gait,107,bdi_nosleep,0.02655849082738633,0.0003562494207724538
+serial,22,C5: Sleep Disturbances,Stroop Color-Word,b2: cognition -> gait,107,stai_t,0.006061979107741309,0.0010646302482633355
+serial,23,C5: Sleep Disturbances,Stroop Interference,d21: pain -> cognition,107,demo_age,0.00970022271750979,0.004379980158081125
+serial,23,C5: Sleep Disturbances,Stroop Interference,d21: pain -> cognition,107,demo_gender,0.0034081406729801304,0.0012093572142962174
+serial,23,C5: Sleep Disturbances,Stroop Interference,d21: pain -> cognition,107,demo_education,0.05999588266388891,0.07666175562337503
+serial,23,C5: Sleep Disturbances,Stroop Interference,d21: pain -> cognition,107,bdi_nosleep,0.0019262398523465668,0.031593014221877304
+serial,23,C5: Sleep Disturbances,Stroop Interference,d21: pain -> cognition,107,stai_t,0.0011544185564950147,0.0187945331119095
+serial,23,C5: Sleep Disturbances,Stroop Interference,b2: cognition -> gait,107,demo_age,0.009887598111401871,0.009282514667969904
+serial,23,C5: Sleep Disturbances,Stroop Interference,b2: cognition -> gait,107,demo_gender,0.01459087238765122,0.003037474024330034
+serial,23,C5: Sleep Disturbances,Stroop Interference,b2: cognition -> gait,107,bdi_nosleep,0.03032170900284691,0.004250792045985815
+serial,23,C5: Sleep Disturbances,Stroop Interference,b2: cognition -> gait,107,stai_t,0.00685812367577626,0.004281074138995357
+serial,24,C6: Sleep Medication,Trail A,d21: pain -> cognition,105,demo_age,0.09358813432677393,0.0008016899892789395
+serial,24,C6: Sleep Medication,Trail A,d21: pain -> cognition,105,demo_gender,0.01585077941227701,0.00038055906450220207
+serial,24,C6: Sleep Medication,Trail A,d21: pain -> cognition,105,demo_education,0.006390331135561813,0.0556767903202869
+serial,24,C6: Sleep Medication,Trail A,d21: pain -> cognition,105,bdi_nosleep,0.001096294029807091,0.02662808272068936
+serial,24,C6: Sleep Medication,Trail A,d21: pain -> cognition,105,stai_t,0.009854483675398911,0.016803728242669607
+serial,24,C6: Sleep Medication,Trail A,b2: cognition -> gait,105,demo_age,0.0010511685711925205,0.09167588596646419
+serial,24,C6: Sleep Medication,Trail A,b2: cognition -> gait,105,demo_gender,0.026984060402464673,0.015954651554282676
+serial,24,C6: Sleep Medication,Trail A,b2: cognition -> gait,105,bdi_nosleep,0.0279371298716921,0.0008962171806840405
+serial,24,C6: Sleep Medication,Trail A,b2: cognition -> gait,105,stai_t,0.001568102749443076,0.012879607688767763
+serial,25,C6: Sleep Medication,Trail B,d21: pain -> cognition,105,demo_age,0.081452685637626,0.0008016899892789395
+serial,25,C6: Sleep Medication,Trail B,d21: pain -> cognition,105,demo_gender,0.00877129063913934,0.00038055906450220207
+serial,25,C6: Sleep Medication,Trail B,d21: pain -> cognition,105,demo_education,0.0716611223237103,0.0556767903202869
+serial,25,C6: Sleep Medication,Trail B,d21: pain -> cognition,105,bdi_nosleep,0.0037602751258776004,0.02662808272068936
+serial,25,C6: Sleep Medication,Trail B,d21: pain -> cognition,105,stai_t,0.009697504350005073,0.016803728242669607
+serial,25,C6: Sleep Medication,Trail B,b2: cognition -> gait,105,demo_age,0.010942514229370186,0.0715986482223712
+serial,25,C6: Sleep Medication,Trail B,b2: cognition -> gait,105,demo_gender,0.0163777221958261,0.008646405460587746
+serial,25,C6: Sleep Medication,Trail B,b2: cognition -> gait,105,bdi_nosleep,0.022130571024105025,0.0048221416853170915
+serial,25,C6: Sleep Medication,Trail B,b2: cognition -> gait,105,stai_t,0.003962681812904067,0.019638954568476728
+serial,26,C6: Sleep Medication,Stroop Color-Word,d21: pain -> cognition,104,demo_age,0.08831571636408887,0.0018931980389168298
+serial,26,C6: Sleep Medication,Stroop Color-Word,d21: pain -> cognition,104,demo_gender,0.0018990799026952347,2.389116773128055e-05
+serial,26,C6: Sleep Medication,Stroop Color-Word,d21: pain -> cognition,104,demo_education,0.012020168667451208,0.04599339506519892
+serial,26,C6: Sleep Medication,Stroop Color-Word,d21: pain -> cognition,104,bdi_nosleep,0.001345269499658235,0.029265276702348648
+serial,26,C6: Sleep Medication,Stroop Color-Word,d21: pain -> cognition,104,stai_t,0.00014865735722899604,0.01877931885614131
+serial,26,C6: Sleep Medication,Stroop Color-Word,b2: cognition -> gait,104,demo_age,0.0031638352750236326,0.08525999743240946
+serial,26,C6: Sleep Medication,Stroop Color-Word,b2: cognition -> gait,104,demo_gender,0.011743070028356412,0.0019806357178483234
+serial,26,C6: Sleep Medication,Stroop Color-Word,b2: cognition -> gait,104,bdi_nosleep,0.021331895379406562,0.0017883626576712943
+serial,26,C6: Sleep Medication,Stroop Color-Word,b2: cognition -> gait,104,stai_t,0.006066403370102885,5.354386504222504e-05
+serial,27,C6: Sleep Medication,Stroop Interference,d21: pain -> cognition,104,demo_age,0.012259060390089956,0.0018931980389168298
+serial,27,C6: Sleep Medication,Stroop Interference,d21: pain -> cognition,104,demo_gender,0.003994239962427209,2.389116773128055e-05
+serial,27,C6: Sleep Medication,Stroop Interference,d21: pain -> cognition,104,demo_education,0.05489621199737911,0.04599339506519892
+serial,27,C6: Sleep Medication,Stroop Interference,d21: pain -> cognition,104,bdi_nosleep,0.0013869778121913686,0.029265276702348648
+serial,27,C6: Sleep Medication,Stroop Interference,d21: pain -> cognition,104,stai_t,0.0021195113520954922,0.01877931885614131
+serial,27,C6: Sleep Medication,Stroop Interference,b2: cognition -> gait,104,demo_age,0.007344135728284037,0.013638505577182908
+serial,27,C6: Sleep Medication,Stroop Interference,b2: cognition -> gait,104,demo_gender,0.011205255117222446,0.0034720335414988976
+serial,27,C6: Sleep Medication,Stroop Interference,b2: cognition -> gait,104,bdi_nosleep,0.025524869856373218,0.002362651518049159
+serial,27,C6: Sleep Medication,Stroop Interference,b2: cognition -> gait,104,stai_t,0.008538575475223973,0.007592483567448045
+serial,28,C7: Daytime Dysfunction,Trail A,d21: pain -> cognition,106,demo_age,0.09796732966882549,0.0050043030015257
+serial,28,C7: Daytime Dysfunction,Trail A,d21: pain -> cognition,106,demo_gender,0.012955765726932224,2.576987390550564e-05
+serial,28,C7: Daytime Dysfunction,Trail A,d21: pain -> cognition,106,demo_education,0.011337105098349802,0.08594939927984589
+serial,28,C7: Daytime Dysfunction,Trail A,d21: pain -> cognition,106,bdi_nosleep,0.006958892871078157,0.008150786350124773
+serial,28,C7: Daytime Dysfunction,Trail A,d21: pain -> cognition,106,stai_t,0.013969281790350875,0.035465544732684484
+serial,28,C7: Daytime Dysfunction,Trail A,b2: cognition -> gait,106,demo_age,0.0018620002416060457,0.09523952910432879
+serial,28,C7: Daytime Dysfunction,Trail A,b2: cognition -> gait,106,demo_gender,0.028606740244144876,0.013022660211602576
+serial,28,C7: Daytime Dysfunction,Trail A,b2: cognition -> gait,106,bdi_nosleep,0.016385166284056528,0.005449202170359744
+serial,28,C7: Daytime Dysfunction,Trail A,b2: cognition -> gait,106,stai_t,0.0051034602025251076,0.0159089855670044
+serial,29,C7: Daytime Dysfunction,Trail B,d21: pain -> cognition,106,demo_age,0.086584895206591,0.0050043030015257
+serial,29,C7: Daytime Dysfunction,Trail B,d21: pain -> cognition,106,demo_gender,0.007668196622234425,2.576987390550564e-05
+serial,29,C7: Daytime Dysfunction,Trail B,d21: pain -> cognition,106,demo_education,0.07781166667380753,0.08594939927984589
+serial,29,C7: Daytime Dysfunction,Trail B,d21: pain -> cognition,106,bdi_nosleep,0.0018347155769284148,0.008150786350124773
+serial,29,C7: Daytime Dysfunction,Trail B,d21: pain -> cognition,106,stai_t,0.009177176251113932,0.035465544732684484
+serial,29,C7: Daytime Dysfunction,Trail B,b2: cognition -> gait,106,demo_age,0.012631213923226529,0.07604884802150147
+serial,29,C7: Daytime Dysfunction,Trail B,b2: cognition -> gait,106,demo_gender,0.018880531100720792,0.007494753954277261
+serial,29,C7: Daytime Dysfunction,Trail B,b2: cognition -> gait,106,bdi_nosleep,0.009927648118623542,0.0043835297235297836
+serial,29,C7: Daytime Dysfunction,Trail B,b2: cognition -> gait,106,stai_t,0.009455067968991366,0.013004445796605427
+serial,30,C7: Daytime Dysfunction,Stroop Color-Word,d21: pain -> cognition,105,demo_age,0.0844452283713036,0.010559149130792598
+serial,30,C7: Daytime Dysfunction,Stroop Color-Word,d21: pain -> cognition,105,demo_gender,0.0036039468932766382,0.000797770020457553
+serial,30,C7: Daytime Dysfunction,Stroop Color-Word,d21: pain -> cognition,105,demo_education,0.015430103323306363,0.07808815775214144
+serial,30,C7: Daytime Dysfunction,Stroop Color-Word,d21: pain -> cognition,105,bdi_nosleep,1.7665132371823533e-07,0.007502994904658239
+serial,30,C7: Daytime Dysfunction,Stroop Color-Word,d21: pain -> cognition,105,stai_t,0.00152346517393936,0.03793430295556591
+serial,30,C7: Daytime Dysfunction,Stroop Color-Word,b2: cognition -> gait,105,demo_age,0.00543405819444068,0.08103175804441239
+serial,30,C7: Daytime Dysfunction,Stroop Color-Word,b2: cognition -> gait,105,demo_gender,0.01371026656911022,0.0037102375928837012
+serial,30,C7: Daytime Dysfunction,Stroop Color-Word,b2: cognition -> gait,105,bdi_nosleep,0.011619515429682384,0.00015351513999961857
+serial,30,C7: Daytime Dysfunction,Stroop Color-Word,b2: cognition -> gait,105,stai_t,0.011316647660066199,0.000748944046762371
+serial,31,C7: Daytime Dysfunction,Stroop Interference,d21: pain -> cognition,105,demo_age,0.0102079559226295,0.010559149130792598
+serial,31,C7: Daytime Dysfunction,Stroop Interference,d21: pain -> cognition,105,demo_gender,0.003983035761413055,0.000797770020457553
+serial,31,C7: Daytime Dysfunction,Stroop Interference,d21: pain -> cognition,105,demo_education,0.055785060526517445,0.07808815775214144
+serial,31,C7: Daytime Dysfunction,Stroop Interference,d21: pain -> cognition,105,bdi_nosleep,0.0035489687352734693,0.007502994904658239
+serial,31,C7: Daytime Dysfunction,Stroop Interference,d21: pain -> cognition,105,stai_t,0.00025464151336830165,0.03793430295556591
+serial,31,C7: Daytime Dysfunction,Stroop Interference,b2: cognition -> gait,105,demo_age,0.011116732581134839,0.011427120475620481
+serial,31,C7: Daytime Dysfunction,Stroop Interference,b2: cognition -> gait,105,demo_gender,0.013883421384952419,0.0034563463717526785
+serial,31,C7: Daytime Dysfunction,Stroop Interference,b2: cognition -> gait,105,bdi_nosleep,0.01451607597054969,0.006785639125338467
+serial,31,C7: Daytime Dysfunction,Stroop Interference,b2: cognition -> gait,105,stai_t,0.011519006969237295,0.001406816582546108
+standard,0,,Trail A,a1: pain -> cognition,108,demo_age,0.09351486670388735,0.0038455668593888304
+standard,0,,Trail A,a1: pain -> cognition,108,demo_gender,0.012659309900554873,4.4092995644249295e-05
+standard,0,,Trail A,a1: pain -> cognition,108,demo_education,0.00773237711278776,0.07103256744515404
+standard,0,,Trail A,a1: pain -> cognition,108,bdi_nosleep,0.0016913179807963544,0.044150848521019574
+standard,0,,Trail A,a1: pain -> cognition,108,stai_t,0.007445700506908639,0.014268106852084428
+standard,0,,Trail A,b1: cognition -> gait,108,demo_age,0.0009012895297156157,0.09181914971361174
+standard,0,,Trail A,b1: cognition -> gait,108,demo_gender,0.03260864623968091,0.012556601848285241
+standard,0,,Trail A,b1: cognition -> gait,108,bdi_nosleep,0.03104552280200014,0.0014171678206039667
+standard,0,,Trail A,b1: cognition -> gait,108,stai_t,0.002280863304967782,0.009931112562331543
+standard,1,,Trail B,a1: pain -> cognition,108,demo_age,0.08668669601185247,0.0038455668593888304
+standard,1,,Trail B,a1: pain -> cognition,108,demo_gender,0.007760230645083905,4.4092995644249295e-05
+standard,1,,Trail B,a1: pain -> cognition,108,demo_education,0.08017482803600008,0.07103256744515404
+standard,1,,Trail B,a1: pain -> cognition,108,bdi_nosleep,0.004249699134602041,0.044150848521019574
+standard,1,,Trail B,a1: pain -> cognition,108,stai_t,0.007630381369440192,0.014268106852084428
+standard,1,,Trail B,b1: cognition -> gait,108,demo_age,0.01035199095608378,0.07703376500484148
+standard,1,,Trail B,b1: cognition -> gait,108,demo_gender,0.021504470494770594,0.007127689483343045
+standard,1,,Trail B,b1: cognition -> gait,108,bdi_nosleep,0.023621105689306157,0.005375652760571164
+standard,1,,Trail B,b1: cognition -> gait,108,stai_t,0.004514315086214481,0.015798380273091276
+standard,2,,Stroop Color-Word,a1: pain -> cognition,107,demo_age,0.08594214881277044,0.007190982444575272
+standard,2,,Stroop Color-Word,a1: pain -> cognition,107,demo_gender,0.002690679476339732,0.0004349229425831321
+standard,2,,Stroop Color-Word,a1: pain -> cognition,107,demo_education,0.018562078600080165,0.06371678584705996
+standard,2,,Stroop Color-Word,a1: pain -> cognition,107,bdi_nosleep,0.00010099752096690618,0.048400648923078826
+standard,2,,Stroop Color-Word,a1: pain -> cognition,107,stai_t,0.002777962470214126,0.014998783029415775
+standard,2,,Stroop Color-Word,b1: cognition -> gait,107,demo_age,0.004431406929539469,0.0829135315976121
+standard,2,,Stroop Color-Word,b1: cognition -> gait,107,demo_gender,0.015854144632619877,0.0029713984387650023
+standard,2,,Stroop Color-Word,b1: cognition -> gait,107,bdi_nosleep,0.02448747909087781,0.0003034398110021415
+standard,2,,Stroop Color-Word,b1: cognition -> gait,107,stai_t,0.007192776639657578,0.0010042868587632275
+standard,3,,Stroop Interference,a1: pain -> cognition,107,demo_age,0.009617886551508968,0.007190982444575272
+standard,3,,Stroop Interference,a1: pain -> cognition,107,demo_gender,0.0035227502283973113,0.0004349229425831321
+standard,3,,Stroop Interference,a1: pain -> cognition,107,demo_education,0.061358293697015925,0.06371678584705996
+standard,3,,Stroop Interference,a1: pain -> cognition,107,bdi_nosleep,0.002182286714919806,0.048400648923078826
+standard,3,,Stroop Interference,a1: pain -> cognition,107,stai_t,0.0011040738970816172,0.014998783029415775
+standard,3,,Stroop Interference,b1: cognition -> gait,107,demo_age,0.008887601899577756,0.010151111304902457
+standard,3,,Stroop Interference,b1: cognition -> gait,107,demo_gender,0.015875150084988427,0.002691086137342049
+standard,3,,Stroop Interference,b1: cognition -> gait,107,bdi_nosleep,0.027726411869519484,0.003459863970448172
+standard,3,,Stroop Interference,b1: cognition -> gait,107,stai_t,0.0081761502659345,0.00503854510493531

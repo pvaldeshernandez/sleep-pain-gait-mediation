@@ -2,6 +2,9 @@
 
 Place your CSV file here (or anywhere accessible) and pass it via `--data`.
 
+One row per participant. `ie_run.py`, `ie_confound.py` and `outlier_diagnostics.py` read the same file and the
+same column names (`COLUMN_CONFIG` in `run_analyses.py`).
+
 ## Required Columns
 
 The script expects the following columns. Edit the `COLUMN_CONFIG` dictionary at the top of `run_analyses.py` if your column names differ.
@@ -30,12 +33,10 @@ The script expects the following columns. Edit the `COLUMN_CONFIG` dictionary at
 | C6: Sleep Medication | `psqi_C6_sleep_medication` | 0-3 |
 | C7: Daytime Dysfunction | `psqi_C7_daytime_dysfunction` | 0-3 |
 
-### Pain Variables
+### Pain Variable
 | Variable | Default Column Name | Range |
 |---|---|---|
 | WOMAC Pain | `womac_pain` | 0-20 (zero-inflated) |
-| GCPS Intensity | `gcps_intensity` | 0-100 (zero-inflated) |
-| GCPS Disability | `gcps_disability` | 0-100 (zero-inflated) |
 
 ### Cognitive Variables
 | Variable | Default Column Name | Description |
@@ -45,9 +46,17 @@ The script expects the following columns. Edit the `COLUMN_CONFIG` dictionary at
 | Stroop Color | `bp_stroop_color_items` | Items completed (higher = better) |
 | Stroop Color-Word | `bp_stroop_colorword_items` | Items completed (higher = better) |
 
-**Derived variables** (computed automatically):
+**Derived variable** (computed automatically):
 - `stroop_interference` = Stroop Color − Stroop Color-Word
-- `trail_setshifting` = Trail B − Trail A (executive cost / set-shifting; higher = worse)
+
+### Columns of the Sensitivity Analyses (optional)
+| Variable | Column Name | Used by |
+|---|---|---|
+| BDI-II total without its sleep item (item 16) | `bdi_nosleep` | `ie_run.py --extra-covs`, `--complete-on`; `ie_confound.py --benchmarks` |
+| STAI trait anxiety | `stai_t` | the same |
+
+Any other column can be passed the same way. `ie_run.py --pain-var "LABEL=column"` runs the models with another
+pain measure.
 
 ## Sentinel Values
 

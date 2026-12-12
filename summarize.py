@@ -3,17 +3,17 @@
 Combine per-model result CSVs, apply FDR correction, and generate Word summary table.
 
 Usage:
-  python summarize.py                        # all analysis types, all pain measures
+  python summarize.py                        # all three analyses (8/32/4 models)
   python summarize.py --analysis twopart     # just one analysis type
-  python summarize.py --pain womac           # WOMAC Pain only (FDR on 8/40/5 models)
-  python summarize.py --pain gcps            # GCPS only (FDR on 16/80/10 models)
 
 Reads from: results/parts/{analysis}_*.csv
 Writes to:  results/{analysis}_mediation_results.csv
             documents/summary_results_table.docx
 
-When --pain is specified, rows are filtered BEFORE FDR correction, outputs go to
-results/{pain}/ and documents/{pain}/ subdirectories.
+FDR is applied within each analysis family: two-part (PSQI Total [1] vs the
+7 components), serial (32 = 8 sleep x 4 cognition), standard (4 = 1 pain x
+4 cognition). Pain = WOMAC only; cognition = Trail A, Trail B, Stroop
+Color-Word, Stroop Interference (matches the manuscript).
 
 Must be run AFTER all models have completed (via SLURM array jobs or serial mode).
 """
@@ -30,11 +30,11 @@ import pandas as pd
 # Import shared functions from run_analyses.py (same directory)
 from run_analyses import bh_fdr, SCALE_INFO, MCID_THRESHOLD, compute_vpct, compute_mcid
 
-# Pain measure filter sets
+# Pain measure filter sets. The analysis uses WOMAC pain only (see the paper);
+# the filter is retained for structure but resolves to WOMAC in every case.
 PAIN_FILTERS = {
-    'all':   ['WOMAC Pain', 'GCPS Intensity', 'GCPS Disability'],
+    'all':   ['WOMAC Pain'],
     'womac': ['WOMAC Pain'],
-    'gcps':  ['GCPS Intensity', 'GCPS Disability'],
 }
 
 # Column that holds the pain measure name, per analysis type
@@ -105,7 +105,7 @@ def apply_fdr_twopart(rdf):
 def apply_fdr_standard(rdf):
     """Apply FDR correction to standard mediation results.
 
-    Single family across all 15 models.
+    Single family across all 4 models.
     """
     rdf['FDR'] = bh_fdr(rdf['p'].values)
     return rdf
@@ -223,8 +223,6 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
         eff = abs(float(indirect)) * step
         short = {
             'WOMAC Pain': 'WOMAC',
-            'GCPS Intensity': 'GCPS-I',
-            'GCPS Disability': 'GCPS-D',
         }[pain_var]
         return f"{step_label} {direction} {short} \u2192 {eff:.1f} cm/s slower gait"
 
@@ -294,7 +292,7 @@ def generate_summary_table(outdir, docdir, pain_filter='all'):
 
     sleep_order = ['PSQI Total', 'C1 Quality', 'C2 Latency', 'C3 Duration',
                    'C4 Efficiency', 'C5 Disturbances', 'C6 Medication', 'C7 Dysfunction']
-    pain_order = ['WOMAC Pain', 'GCPS Intensity', 'GCPS Disability']
+    pain_order = ['WOMAC Pain']
 
     def _si(name):
         s = short_sleep(name)
@@ -583,9 +581,8 @@ saves combined CSVs to results/, and generates documents/summary_results_table.d
                         choices=['all', 'twopart', 'standard', 'serial'],
                         help='Which analysis to summarize (default: all)')
     parser.add_argument('--pain', default='all',
-                        choices=['all', 'womac', 'gcps'],
-                        help='Pain measures to include (default: all). '
-                             'Filters rows BEFORE FDR correction.')
+                        choices=['all', 'womac'],
+                        help='Pain measures to include (default: all, = WOMAC).')
     parser.add_argument('--clean', action='store_true',
                         help='Remove SLURM debris (results/parts/ and logs/) after summarizing')
 
